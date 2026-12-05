@@ -1,6 +1,6 @@
 package ayla.chat.session;
 
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
@@ -12,7 +12,7 @@ class ChatIdentityTest {
     }
     @Test void multiuserModeRequiresAuthentication() {
         var identity = new ChatIdentity("owner");
-        assertThatThrownBy(() -> identity.resolve(null)).isInstanceOfSatisfying(HermesException.class,
+        assertThatThrownBy(() -> identity.resolve(null)).isInstanceOfSatisfying(LocalModelException.class,
                 e -> assertThat(e.status()).isEqualTo(401));
     }
 }

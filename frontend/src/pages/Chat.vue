@@ -9,6 +9,7 @@ import {
   waitForChatJob,
   pendingChatJobs,
   acknowledgeChatJob,
+  cancelChatJob,
   retryChatJob,
 } from '../lib/chatQueue'
 import { toast, confirmAction } from '../lib/ui'
@@ -17,7 +18,6 @@ import { marked } from 'marked'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import PersonalChatDialog from '../components/PersonalChatDialog.vue'
-import ProviderLimitNotice from '../components/ProviderLimitNotice.vue'
 const route = useRoute()
 const personalChatOpen = ref(false)
 const conversationPicker = ref(false)
@@ -41,7 +41,6 @@ const conversations = ref([]),
   attachments = ref([]),
   filesInput = ref(),
   scroll = ref(),
-  forceSearch = ref(false),
   audioReply = ref(false),
   recording = ref(false),
   reading = ref(false),
@@ -50,12 +49,44 @@ const conversations = ref([]),
   newBusy = ref(false)
 const availableHeight = ref(null)
 const queueStatus = ref('')
+const stopRequested = ref(false)
+let activeJob = null
+let cancellingJob = null
+let previewAbort = null
 const queueAbort = new AbortController()
 const queueOptions = {
   signal: queueAbort.signal,
   onStatus: (job) => {
+    activeJob = ['QUEUED', 'RUNNING'].includes(job.status) ? job.id : null
     queueStatus.value = job.message || 'A Ayla está preparando sua resposta.'
+    if (stopRequested.value && activeJob) void stopActiveJob(activeJob)
   },
+}
+async function stopActiveJob(id) {
+  if (cancellingJob === id) return
+  cancellingJob = id
+  try {
+    await cancelChatJob(id)
+  } catch (err) {
+    if (!destroyed && activeJob === id) {
+      stopRequested.value = false
+      toast(err.message || 'Não consegui parar a resposta. Tente de novo.', 'error')
+    }
+  } finally {
+    // Keep the request marked until polling reports the final state.
+    if (!stopRequested.value && cancellingJob === id) cancellingJob = null
+  }
+}
+function stopResponse() {
+  if (!busy.value || stopRequested.value) return
+  stopRequested.value = true
+  previewAbort?.abort()
+  if (activeJob) void stopActiveJob(activeJob)
+}
+function resetStop() {
+  activeJob = null
+  cancellingJob = null
+  stopRequested.value = false
 }
 function updateViewport() {
   const headerHeight = document.querySelector('.topbar')?.getBoundingClientRect().height || 62
@@ -156,6 +187,7 @@ async function resumeQueued(conversation) {
   busy.value = true
   try {
     for (const job of pending) {
+      resetStop()
       const existing = (transcripts[conversation] ||= [])
       if (
         job.userMessage &&
@@ -194,6 +226,7 @@ async function resumeQueued(conversation) {
   } finally {
     busy.value = false
     queueStatus.value = ''
+    resetStop()
   }
 }
 async function loadMessages(conversation, older = false) {
@@ -328,26 +361,6 @@ async function create() {
     newBusy.value = false
   }
 }
-async function retryLimitedMessage(message) {
-  if (busy.value || !message.retryable || !message.jobId || auth.session?.user?.id !== owner) return
-  busy.value = true
-  try {
-    const result = await retryChatJob(message.jobId, queueOptions)
-    if (destroyed || auth.session?.user?.id !== owner) return
-    Object.assign(message, {
-      text: result.response,
-      audio: result.audio,
-      availability: result.availability,
-      retryable: result.retryable,
-    })
-    await acknowledgeChatJob(message.jobId)
-  } catch (e) {
-    if (!destroyed && e.name !== 'AbortError') toast(e.message, 'error')
-  } finally {
-    busy.value = false
-    queueStatus.value = ''
-  }
-}
 async function send() {
   if (
     deleting.value ||
@@ -391,7 +404,6 @@ async function send() {
     const payload = {
       message: content,
       conversationId: conversation,
-      ...(forceSearch.value ? { searchRequired: true } : {}),
       ...(audioReply.value ? { audioReply: true } : {}),
     }
     for (const kind of ['images', 'audios', 'documents']) {
@@ -406,13 +418,21 @@ async function send() {
     try {
       // Papo comum sem anexo responde na hora pelo modelo local; ferramentas seguem pela fila.
       let preview = null
-      if (!media.length && !forceSearch.value && !audioReply.value) {
+      if (!stopRequested.value && !media.length && !audioReply.value) {
+        previewAbort = new AbortController()
         try {
-          preview = await previewChatTurn(payload)
+          preview = await previewChatTurn(payload, { signal: previewAbort.signal })
         } catch (e) {
           if (destroyed) return
           preview = null
+        } finally {
+          previewAbort = null
         }
+      }
+      if (stopRequested.value) {
+        if (auth.session?.user?.id === owner) list.push({ role: 'assistant', text: 'Parei por aqui.' })
+        await bottom()
+        return
       }
       if (preview?.replied) {
         if (auth.session?.user?.id === owner)
@@ -449,6 +469,7 @@ async function send() {
   } finally {
     busy.value = false
     queueStatus.value = ''
+    resetStop()
   }
 }
 const documentTypes = {
@@ -626,6 +647,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(delayedTimer)
   queueAbort.abort()
+  previewAbort?.abort()
   window.removeEventListener('resize', updateViewport)
   window.visualViewport?.removeEventListener('resize', updateViewport)
   destroyed = true
@@ -793,15 +815,8 @@ function keydown(event) {
                   ? 'Você'
                   : 'Não consegui concluir'
             }}</span>
-            <ProviderLimitNotice
-              v-if="message.availability"
-              :availability="message.availability"
-              :retryable="message.retryable"
-              :busy="busy"
-              @retry="retryLimitedMessage(message)"
-            />
             <div
-              v-else-if="message.role === 'assistant'"
+              v-if="message.role === 'assistant'"
               class="markdown"
               v-html="markdown(message.text)"
             />
@@ -819,7 +834,11 @@ function keydown(event) {
         <div v-if="busy" class="chat-message assistant">
           <img class="ayla-avatar small" src="/ayla-chat.png" alt="" />
           <div class="thinking">
-            <i /><i /><i /><span>{{ queueStatus || 'Ayla está pensando…' }}</span>
+            <i /><i /><i /><span role="status">{{ queueStatus || 'Ayla está pensando…' }}</span>
+            <button type="button" class="button secondary thinking-stop" :disabled="stopRequested" @click="stopResponse">
+              <Icon name="stop" :size="14" />
+              {{ stopRequested ? 'Parando…' : 'Parar' }}
+            </button>
           </div>
         </div>
       </div>
@@ -873,13 +892,6 @@ function keydown(event) {
                 @click="record"
               >
                 <Icon :name="recording ? 'stop' : 'mic'" :size="19" /></button
-              ><button
-                type="button"
-                :class="['composer-option', { selected: forceSearch }]"
-                :aria-pressed="forceSearch"
-                @click="forceSearch = !forceSearch"
-              >
-                <Icon name="globe" :size="16" /><span>Pesquisar</span></button
               ><button
                 type="button"
                 :class="['composer-option', { selected: audioReply }]"

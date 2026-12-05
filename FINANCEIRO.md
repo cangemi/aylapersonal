@@ -1,6 +1,6 @@
 # Financeiro da Ayla
 
-Os lançamentos pertencem ao usuário e ficam no PostgreSQL da API Java. Todas as conversas desse usuário consultam o mesmo financeiro. Não há uma tabela por mês: `occurred_at` permite filtrar qualquer dia/mês e gerar séries para gráficos. O Hermes interpreta a conversa e chama ferramentas; os valores e cálculos vêm do Java, sem pesquisa na internet ou memória como fonte do saldo.
+Os lançamentos pertencem ao usuário e ficam no PostgreSQL da API Java. Todas as conversas desse usuário consultam o mesmo financeiro. Não há uma tabela por mês: `occurred_at` permite filtrar qualquer dia/mês e gerar séries para gráficos. O LFM3 interpreta a conversa e chama ferramentas; os valores e cálculos vêm do Java, sem pesquisa na internet ou memória como fonte do saldo.
 
 ## Usar na conversa
 
@@ -10,17 +10,29 @@ Envie mensagens para `POST /api/v1/chat`, como já faz hoje:
 - “Gastei R$ 35,90 no almoço agora.”
 - “Quanto eu tenho hoje?”
 - “Quanto gastei em 21/10/2026?”
+- “Me dá uma previsão para o próximo mês?”
 - “Mostre meus gastos por categoria neste mês.”
 - “Corrija o almoço de hoje para R$ 32.”
 - “Apague o almoço que registrei por engano.”
 
 A Ayla deve registrar somente fatos realizados ou pedidos de registro. Perguntas, exemplos e simulações não geram lançamentos. Se valor/tipo/descrição/data forem ambíguos ou houver vários candidatos a uma correção, ela pede esclarecimento. Pode sugerir categoria pelo contexto. Sem data/hora, usa o instante atual. Para uma data passada sem horário informado, pede o horário em vez de inventá-lo. Só confirma sucesso após a ferramenta retornar.
 
-Toda mensagem passa pela IA do Hermes. Ela interpreta o relato e as respostas seguintes, preservando o pedido pendente. Valor, unidade explícita (reais ou centavos) e descrição são obrigatórios: “gastei 50” exige esclarecimento; “comprei uma bala” completa a descrição; “centavos” completa a unidade. A IA pergunta somente o que falta e aguarda uma nova mensagem do usuário. Categoria pode ser inferida; descrição e unidade não podem ser inventadas. Pedidos concluídos/cancelados não devem ser retomados.
+O LFM3 interpreta o relato e as respostas seguintes, preservando o pedido pendente. Valor, unidade explícita (reais ou centavos) e descrição são obrigatórios: “gastei 50” exige esclarecimento; “comprei uma bala” completa a descrição; “centavos” completa a unidade. A IA pergunta somente o que falta e aguarda uma nova mensagem do usuário. Categoria pode ser inferida; descrição e unidade não podem ser inventadas. Pedidos concluídos/cancelados não devem ser retomados.
 
 O agente usa `finance_record` com argumentos diretos: tipo (INCOME/EXPENSE), valor decimal textual, unidade (REAIS/CENTAVOS) e descrição; categoria e data/hora são opcionais. Exemplo: `{ "type": "EXPENSE", "amount": "12", "unit": "CENTAVOS", "description": "Bala" }`. O Java converte exatamente para 12 centavos e salva no PostgreSQL. Se faltar dado, a IA pergunta ao usuário; o backend também rejeita campos obrigatórios ausentes. Não há evidências, citações ou identificadores de turno nos argumentos do modelo. A memória da conversa serve para completar o pedido, nunca para consultar saldo/gastos.
 
 O saldo começa em zero: receitas menos despesas registradas, até o instante consultado. Não é saldo bancário sincronizado. Para começar com dinheiro já existente, informe explicitamente uma receita de ajuste de saldo inicial e o valor. Evite registrar novamente receitas históricas já incorporadas nesse ajuste.
+
+### Chamada de ferramenta na conversa
+
+Consultas como “Quanto gastei ontem?”, “Quais despesas eu tive na segunda passada?” e “Quanto recebi no dia 30/11/2026?” passam pelo modelo da conta para interpretar o objetivo, o período e os filtros. O Java resolve os dias relativos no fuso de São Paulo e executa a consulta no PostgreSQL. Frases diretas de cadastro, edição ou exclusão com todos os dados podem usar as ferramentas financeiras sem inferência. Para editar ou excluir, a ferramenta consulta os registros da própria conta e usa a versão atual. Quando há mais de um lançamento com o mesmo nome, a Ayla pede a data ou o valor.
+
+A previsão do próximo mês usa a média de entradas e saídas de até três meses fechados, a partir do primeiro mês com lançamentos nesse intervalo. Ela informa o mês previsto, as entradas, saídas, a diferença estimada e quantos meses entraram no cálculo.
+
+- Relato sem preço (“gastei 1 banana”) → a Ayla pergunta o preço e grava na resposta seguinte; valor nunca é inventado.
+- “Leite 10,00” pode atualizar o preço no carrinho. “Paguei R$ 10 no leite” registra a despesa já realizada no financeiro.
+- Categoria: frutas e afins (banana, maçã, laranja…) caem em Alimentação por palavra-chave.
+- Resultado repetido no mesmo turno devolve `instruction` de parada, e `finance_record`/`finance_summary`/`finance_list` concluídos mandam o modelo encerrar sem novas chamadas.
 
 ## CRUD e gráficos
 
@@ -73,40 +85,17 @@ A resposta contém:
 
 `asOf` padrão é agora e não aceita futuro. Pode consultar saldo histórico com um instante ISO-8601, por exemplo `2026-10-21T23:59:59.999999Z`; envie o instante UTC correspondente ao horário local desejado. `from/to` padrão: início do mês de `asOf` até o dia de `asOf`. Intervalo máximo de 10 anos. Séries omitem dias/meses sem movimento; frontend pode preencher lacunas com zero. Categoria é agrupada em minúsculas. O retorno vazio significa ausência de registros, não ausência de dinheiro real.
 
-## Integração Hermes → Java
+## Ferramentas locais
 
-Fluxo: `POST /api/v1/chat` → registrar a mensagem real no Java → Hermes interpreta → pergunta o que falta OU chama `finance_record` → Java valida e salva → Hermes confirma o resultado. Não há planejador auxiliar ou segunda IA financeira: é o agente principal escolhendo suas ferramentas nativas.
+O LFM3 escolhe a ferramenta financeira no Ollama. O Java valida os argumentos, a conta e o
+vínculo da conversa, executa a operação no PostgreSQL e devolve o resultado ao modelo.
 
-A tabela `finance_agent_turns` (V8) registra a mensagem recebida e permite ao Java gerar internamente a chave de idempotência do cadastro. Uma repetição da mesma chamada no mesmo turno retorna o mesmo registro; conteúdo diferente nesse turno retorna conflito. A IA não informa esses identificadores. A conversa e seus esclarecimentos ficam no histórico nativo do Hermes. As tabelas V7 são históricas e não controlam o novo fluxo. Nenhuma migration já aplicada foi alterada.
-
-Para consultar gastos/saldo, a IA deve chamar `finance_list`, `finance_get` ou `finance_summary` neste turno. Os resultados vêm diretamente de `financial_entries`, incluindo lançamentos feitos pelo CRUD fora da conversa. A memória/histórico não é fonte de totais. Para editar/excluir, consulta primeiro os registros atuais e chama `finance_update`/`finance_delete` com ID e versão; na edição envia só os campos alterados e o Java preserva os demais. Se houver vários candidatos, pede esclarecimento. O CRUD público continua disponível.
-
-O planejador financeiro auxiliar em Python foi removido: a interpretação é feita pelo agente principal. O reasoning fica desativado e agent.max_turns=4 limita as tentativas. O modelo gratuito e a pesquisa nativa continuam disponíveis. A IA interpreta a conversa; os campos obrigatórios e a conversão exata são validados no Java.
-
-O plugin envia o ID de sessão fornecido pelo despachante nativo do Hermes. Esse campo não pertence aos argumentos da IA. O Java descobre o usuário pelo vínculo já persistido em `chat_conversations`. Não aceita userId escolhido pelo modelo. Sessão desconhecida retorna 403: uma conversa aberta diretamente no painel Hermes não tem financeiro até ser vinculada/criada pela API Java. Use `/api/v1/chat` para a conversa integrada.
-
-Configuração em `.env`:
-
-```properties
-AYLA_FINANCE_BRIDGE_KEY=chave-aleatoria-exclusiva-com-pelo-menos-32-caracteres
-AYLA_JAVA_BASE_URL=http://host.docker.internal:8080
-```
-
-A mesma chave é lida pelo Java e pelo Hermes no Compose. O endpoint `/internal/hermes/finance/{operation}` exige Bearer dessa chave e sessão registrada; fica fora do Swagger público. Chave vazia/curta desabilita a ponte. O plugin não aceita URLs/credenciais/usuários nos argumentos das ferramentas. Os logs do plugin registram operação/status, sem valores, descrição ou chave.
-
-O CRUD exige access token e usa `ChatIdentity`, igual ao chat: o ID vem do Principal autenticado, nunca de userId no corpo. O modo pessoal anônimo foi removido. O primeiro login preserva o proprietário e seus registros existentes. Veja [AUTENTICACAO.md](AUTENTICACAO.md). Para vários usuários no Hermes, mantenha perfis isolados conforme HERMES.md. O banco financeiro filtra todas as operações por proprietário.
-
-## Aplicar e verificar
-
-1. Inicie/reinicie o Java para o Flyway aplicar `V6__store_financial_amounts_in_cents.sql` e as migrações V7/V8. Migrations antigas não foram alteradas. V6 converte os antigos valores em reais para centavos multiplicando exatamente por 100; não há arredondamento. IDs, versões e datas são preservados, assim como a compatibilidade das chaves de idempotência antigas. Se houver valor legado fora do limite novo, a migração aborta transacionalmente sem converter parcialmente.
-2. Execute `docker compose up -d hermes` após configurar a chave para carregar o plugin.
-3. Use o chat Java para testar um lançamento real e consulte `/api/v1/finance/summary`.
-
-Os testes automatizados usam PostgreSQL separado pelo Testcontainers; não gravam lançamentos fictícios no banco pessoal. Consulte TESTES.md para os comandos.
+A tabela finance_agent_turns identifica o turno para evitar duplicar gravações. Os IDs da conta
+e da conversa vêm da API Java. A configuração do ambiente está em [PUBLICACAO_DOCKER.md](PUBLICACAO_DOCKER.md).
 
 ## Exibição e cálculos
 
-Todos os campos terminados em Cents, inclusive saldo e séries, são centavos inteiros. O frontend deve somar/subtrair centavos e formatar somente na apresentação. O plugin Hermes acrescenta display aos resultados das ferramentas, com textos de reais formatados por divisão e resto inteiros, sem float, inclusive valores negativos. display é metadado das ferramentas; a API pública retorna os campos inteiros.
+Todos os campos terminados em Cents, inclusive saldo e séries, são centavos inteiros. O frontend deve somar/subtrair centavos e formatar somente na apresentação. Os resultados para o modelo trazem valores formatados em reais. A API pública retorna centavos inteiros.
 
 Exemplo de formatação exata no frontend, sem transformar o dinheiro em decimal de ponto flutuante:
 
@@ -126,9 +115,5 @@ As respostas das ferramentas para o modelo apresentam uma única representação
 Cadastro, edição e exclusão retornam o resultado da operação e um summary atualizado do PostgreSQL na mesma transação. A IA deve usar esses totais quando solicitados, sem recalcular saldos a partir da conversa. A confirmação de uma alteração deve ser uma frase curta, sem regras internas nem ofertas de outras operações.
 ## Contexto de conversas longas
 
-O plugin registra o mecanismo nativo `ayla-conversation` (ContextEngine.select_context). Ele seleciona o contexto somente para a requisição ao modelo: preserva as instruções, as seis mensagens recentes do usuário anteriores ao turno, a última pergunta de esclarecimento e todas as chamadas/resultados do turno atual. Respostas e ferramentas de turnos antigos não são reenviadas como se fossem dados atuais. Avisos sintéticos antigos do executor sobre limite de ferramentas também ficam fora do contexto. O histórico completo continua salvo no Hermes e a sessão/conversationId não são trocados. Preferências duradouras continuam usando a memória nativa. Pedidos que dependam de detalhes além dessa janela podem exigir esclarecimento.
-
-Essa seleção não interpreta nem registra gastos e não chama outra IA. A IA continua decidindo como esclarecer e usar as seis ferramentas; os dados financeiros vêm dos endpoints Java/PostgreSQL. Configuração: `context.engine=ayla-conversation` em bootstrap.py. O teste real na sessão que repetia R$ 65,00 chamou a consulta atual e obteve R$ 95,00 em 22/10/2026, exatamente o total do endpoint, sem alterar lançamentos.
-Registro sem confirmação extra: o relato de uma receita/despesa autoriza o cadastro. Assim que houver valor, unidade e item/serviço ou origem da receita, a IA deve chamar finance_record no mesmo turno. Não pede “posso registrar?”, loja, finalidade, marca ou categoria. “Comprei um cartão de 20 centavos” basta: descrição Cartão, valor 20, unidade CENTAVOS. Se houve correção do pedido, vale a informação mais recente. Só pergunta quando faltar um dado obrigatório ou houver ambiguidade real.
-Confiabilidade do cadastro: o modo automático prioriza stepfun/step-3.7-flash:free somente quando o catálogo autenticado confirma gratuidade e disponibilidade; a escolha manual é preservada. Se o modelo afirmar que cadastrou sem haver recibo no banco para o turno atual, a API solicita uma única correção interna usando a mesma chave de idempotência; não pede confirmação ao usuário e não retorna sucesso se a gravação continuar ausente. A unidade é obrigatória nos dados estruturados interpretados pela IA. O Java não exige que a palavra reais/centavos se repita no texto do último turno: confirmações como isso mesmo podem completar o pedido pelo contexto. Descrição composta só de dinheiro é rejeitada.
-Confirmações na conversa: a IA pode interpretar “isso mesmo” como resposta à pergunta de unidade do turno anterior. A validação do Java aceita a unidade estruturada (REAIS/CENTAVOS) e valida o valor exato, descrição e tipo; não tenta reinterpretar a frase do usuário por regex. Isso evita bloquear um cadastro completo apenas porque a última mensagem não repetiu a moeda.
+A Ayla inclui os turnos locais recentes e pode consultar o histórico da conversa quando precisa
+recuperar um esclarecimento anterior. As consultas e alterações usam os dados atuais do PostgreSQL.

@@ -2,6 +2,8 @@ package ayla.chat.session;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 import ayla.push.PushService;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -10,6 +12,8 @@ import java.util.UUID;
 
 @Service
 public class ProactiveMessageService {
+    private static final TypeReference<List<ConversationHistory.Attachment>> ATTACHMENTS = new TypeReference<>() {};
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final JdbcTemplate jdbc;
     private ayla.push.PushService push;
     public ProactiveMessageService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -21,7 +25,7 @@ public class ProactiveMessageService {
             List<UUID> primary = jdbc.query("""
                 select c.conversation_id from whatsapp_chats c join whatsapp_instances i on i.id=c.instance_id
                 where i.owner_user_id=? and i.connection_role='user' and c.enabled and not c.mention_only
-                and c.conversation_id is not null order by c.updated_at desc limit 1
+                and c.conversation_id is not null order by c.local_test,c.updated_at desc limit 1
                 """, (r, n) -> r.getObject("conversation_id", UUID.class), user);
             if (!primary.isEmpty()) return Optional.of(primary.getFirst());
             List<UUID> ids = jdbc.query("select current_conversation_id from chat_users where user_id=?", (r, n) -> r.getObject("current_conversation_id", UUID.class), user);
@@ -51,16 +55,17 @@ public class ProactiveMessageService {
 
     /** Turnos respondidos pelo modelo local entram no histórico visível como uma troca comum. */
     public void recordLocalTurn(String user, UUID conversation, String userText, String aylaText) {
-        if (user == null) return;
-        recordLocalRow(user, conversation, "user", userText);
-        recordLocalRow(user, conversation, "assistant", aylaText);
+        recordLocalTurn(user, conversation, userText, aylaText, List.of());
     }
-    private void recordLocalRow(String user, UUID conversation, String role, String text) {
-        if (text == null || text.isBlank()) return;
-        String clipped = text.length() <= 4000 ? text : text.substring(0, 4000);
+    public void recordLocalTurn(String user, UUID conversation, String userText, String aylaText,
+                                List<ConversationHistory.Attachment> files) {
         try {
-            jdbc.update("insert into proactive_messages(id,user_id,conversation_id,role,text,source,source_id,created_at) values (?,?,?,?,?,?,?,?) on conflict do nothing",
-                    UUID.randomUUID(), user, conversation, role, clipped, "local-turn", null, Timestamp.from(Instant.now()));
+            jdbc.update("""
+                insert into proactive_messages(id,user_id,conversation_id,role,text,source,created_at,files_json)
+                values (?, ?, ?, 'user', left(?, 4000), 'local-turn', now(), cast(? as jsonb)),
+                       (?, ?, ?, 'assistant', left(?, 4000), 'local-turn', now()+interval '1 microsecond', '[]')
+                """, UUID.randomUUID(), user, conversation, Objects.toString(userText, ""), JSON.writeValueAsString(files),
+                    UUID.randomUUID(), user, conversation, aylaText);
         } catch (RuntimeException ignored) {
             // History enrichment must never block the reply.
         }
@@ -72,6 +77,14 @@ public class ProactiveMessageService {
     }
 
     public List<ConversationHistory.Message> listSince(String user, UUID conversationId, Instant since) {
+        return messages(user, conversationId, since, null, 0);
+    }
+
+    public List<ConversationHistory.Message> page(String user, UUID conversationId, int limit, int offset) {
+        return messages(user, conversationId, null, limit, offset);
+    }
+
+    private List<ConversationHistory.Message> messages(String user, UUID conversationId, Instant since, Integer limit, int offset) {
         List<ConversationHistory.Message> result = new ArrayList<>();
         if (user == null) return result;
         try {
@@ -86,13 +99,18 @@ public class ProactiveMessageService {
                 sql += " and p.created_at>=?";
                 args.add(Timestamp.from(since));
             }
-            sql += " order by p.created_at asc,p.id";
+            if (limit == null) sql += " order by p.created_at asc,p.id";
+            else {
+                sql += " order by p.created_at desc,p.id desc limit ? offset ?";
+                args.add(limit);
+                args.add(offset);
+            }
             jdbc.query(sql,
                     (r, n) -> {
                         Map<String,Object> meta=null;
-                        if(r.getString("provider_notice_json") instanceof String raw){meta=new LinkedHashMap<>(tools.jackson.databind.json.JsonMapper.builder().build().readValue(raw,Map.class));meta.put("serverNow",Instant.now());}
+                        if(r.getString("provider_notice_json") instanceof String raw){meta=new LinkedHashMap<>(JSON.readValue(raw,Map.class));meta.put("serverNow",Instant.now());}
                         result.add(new ConversationHistory.Message("proactive:" + r.getObject("id", UUID.class),
-                                r.getString("role"), r.getString("text"), List.of(), r.getTimestamp("created_at").toInstant(),
+                                r.getString("role"), r.getString("text"), JSON.readValue(r.getString("files_json"), ATTACHMENTS), r.getTimestamp("created_at").toInstant(),
                                 "chat-job-notice".equals(r.getString("source"))?r.getObject("source_id",UUID.class):null,meta,r.getBoolean("retryable")));
                         return null;
                     }, args.toArray());

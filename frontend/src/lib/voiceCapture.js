@@ -1,7 +1,8 @@
 import frameProcessor from './voiceFrames.worklet.js?url&no-inline'
 
-const PREROLL_FRAMES = 24
-const END_SILENCE_MS = 900
+const PREROLL_FRAMES = 22
+const END_SILENCE_MS = 980
+const KEEP_TAIL_MS = 300
 const MAX_TURN_MS = 45000
 
 export async function openVoiceCapture({ signal, isPlaying, canInterruptPlayback, onSpeech, onUtterance, onLevel, onError }) {
@@ -33,8 +34,10 @@ export async function openVoiceCapture({ signal, isPlaying, canInterruptPlayback
   }
   function finish() {
     if (!frames) return
-    const captured = frames
-    const hasSpeech = voiced >= 180
+    const frameMs = frames[0].length / context.sampleRate * 1000
+    const trim = Math.floor(Math.max(0, silence - KEEP_TAIL_MS) / frameMs)
+    const captured = frames.slice(0, frames.length - trim)
+    const hasSpeech = voiced >= 160
     reset()
     onUtterance(hasSpeech ? wav(captured, context.sampleRate) : null)
   }
@@ -66,10 +69,10 @@ export async function openVoiceCapture({ signal, isPlaying, canInterruptPlayback
       }
       if (blockedPlayback) {
         blockedPlayback = false
-        echoUntil = performance.now() + 250
+        echoUntil = performance.now() + 280
       }
       if (performance.now() < echoUntil) return
-      const threshold = Math.max(playing ? 0.027 : 0.009, noise * (playing ? 5 : 3.2))
+      const threshold = Math.max(playing ? 0.027 : 0.006, noise * (playing ? 5 : 2.8))
       const frameMs = (samples.length / context.sampleRate) * 1000
       const loud = rms >= threshold
       onLevel(Math.min(1, rms * 8))
@@ -91,7 +94,7 @@ export async function openVoiceCapture({ signal, isPlaying, canInterruptPlayback
       preroll.push(samples)
       if (preroll.length > PREROLL_FRAMES) preroll.shift()
       onset = loud ? onset + frameMs : Math.max(0, onset - frameMs * 2)
-      if (onset < (playing ? 210 : 100)) return
+      if (onset < (playing ? 290 : 100)) return
       frames = preroll
       preroll = []
       voiced = onset
@@ -103,6 +106,7 @@ export async function openVoiceCapture({ signal, isPlaying, canInterruptPlayback
     // The node only observes the mic. Its unmodified output is silence, so it never monitors the user's mic.
     processor.connect(context.destination)
     return {
+      audioContext: context,
       finish,
       setMuted(value) {
         muted = value

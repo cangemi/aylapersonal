@@ -1,7 +1,7 @@
 package ayla.chat.queue;
 
 import ayla.chat.dto.*;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,13 +34,13 @@ public class ChatQueueStore {
         if(rows.isEmpty())return null;
         var row=rows.getFirst();
         if(!fingerprint.equals(row.get("fingerprint"))||!source.equals(row.get("source"))||!Objects.equals(whatsappChat,row.get("whatsapp_chat_id")))
-            throw new HermesException(409,"Essa chave já foi usada para outra mensagem.");
+            throw new LocalModelException(409,"Essa chave já foi usada para outra mensagem.");
         return (UUID)row.get("id");
     }
     public Job get(String user,UUID id,UUID whatsappChat){
         var rows=jdbc.queryForList("select * from chat_jobs where id=? and user_id=?"+(whatsappChat==null?"":" and whatsapp_chat_id=?"),
                 whatsappChat==null?new Object[]{id,user}:new Object[]{id,user,whatsappChat});
-        if(rows.isEmpty())throw new HermesException(404,"Pedido não encontrado.");
+        if(rows.isEmpty())throw new LocalModelException(404,"Pedido não encontrado.");
         var row=rows.getFirst();String status=(String)row.get("status");
         int position=0;
         if(Set.of("QUEUED","RUNNING").contains(status))position=jdbc.queryForObject("select count(*) from chat_jobs where conversation_id=? and sequence<=? and status in ('QUEUED','RUNNING')",Integer.class,row.get("conversation_id"),row.get("sequence"));
@@ -69,6 +69,45 @@ public class ChatQueueStore {
                     and request_json::jsonb ->> 'liveVoice' = 'true'
                 """,id,user)==1;
     }
+    public Job cancelWeb(String user, UUID id) {
+        return cancel(user,id,null);
+    }
+    public Job cancel(String user, UUID id, UUID whatsappChat) {
+        return tx.execute(ignored -> {
+            String scope = whatsappChat == null
+                    ? ""
+                    : " and source='WHATSAPP' and whatsapp_chat_id=?";
+            Object[] args = whatsappChat == null
+                    ? new Object[]{id,user}
+                    : new Object[]{id,user,whatsappChat};
+            int changed = jdbc.update("""
+                    update chat_jobs set status='CANCELLED',finished_at=now(),request_json=null,result_json=null,
+                        lease_until=null,lease_token=null,provider_notice_json=null,
+                        notice=case when dispatched_at is null then 'Parei por aqui.'
+                            else 'Parei por aqui. Se eu já comecei a salvar algo, confira o que ficou registrado.' end
+                    where id=? and user_id=?""" + scope + " and status in ('QUEUED','RUNNING')", args);
+            if (changed > 0) {
+                jdbc.update("""
+                        insert into proactive_messages(id,user_id,conversation_id,role,text,source,source_id,created_at)
+                        select gen_random_uuid(),user_id,conversation_id,'user',left(user_message,4000),
+                            'chat-job-cancelled-input',id,created_at
+                        from chat_jobs where id=? on conflict do nothing
+                        """, id);
+                persistNotices();
+            } else if (!Boolean.TRUE.equals(jdbc.queryForObject(
+                    "select exists(select 1 from chat_jobs where id=? and user_id=?" + scope + ")",
+                    Boolean.class, args))) {
+                throw new LocalModelException(404,"Pedido não encontrado.");
+            }
+            return get(user, id, whatsappChat);
+        });
+    }
+
+    public void checkActive(Work work) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from chat_jobs where id=? and lease_token=? and status in ('RUNNING','NEEDS_REVIEW'))
+                """, Boolean.class, work.id(), work.token()))) throw new java.util.concurrent.CancellationException();
+    }
     public Work claim(){
         return tx.execute(ignored->{
             var rows=jdbc.queryForList("""
@@ -92,26 +131,13 @@ public class ChatQueueStore {
     }
     public void dispatched(Work work){
         if(jdbc.update("update chat_jobs set dispatched_at=coalesce(dispatched_at,now()) where id=? and lease_token=? and status='RUNNING'",work.id(),work.token())!=1)
-            throw new HermesException(409,"O processamento deste pedido foi interrompido.");
+            throw new LocalModelException(409,"O processamento deste pedido foi interrompido.");
         jdbc.update("delete from proactive_messages where source='chat-job-input' and source_id=?",work.id());
     }
     public void admissionRejected(Work work){
         jdbc.update("update chat_jobs set dispatched_at=null where id=? and lease_token=? and status='RUNNING'",work.id(),work.token());
     }
     public ChatRequest request(Work work){return json.readValue(work.request(),ChatRequest.class);}
-    public void providerNotice(Work work,Map<String,Object> meta){jdbc.update("update chat_jobs set provider_notice_json=? where id=? and lease_token=?",json.writeValueAsString(meta),work.id(),work.token());persistInput(work.id());}
-    public void limitedBeforeDispatch(String user,UUID id,ayla.hermes.ProviderUsageData.Limited error){
-        jdbc.update("update chat_jobs set status='FAILED',notice=?,provider_notice_json=?,finished_at=now() where user_id=? and id=? and status='QUEUED' and dispatched_at is null",error.getMessage(),json.writeValueAsString(error.availability()),user,id);
-        persistNotices();
-        persistInput(id);
-    }
-    private void persistInput(UUID id){
-        jdbc.update("""
-            insert into proactive_messages(id,user_id,conversation_id,role,text,source,source_id,created_at)
-            select ?,user_id,conversation_id,'user',user_message,'chat-job-input',id,created_at from chat_jobs where id=? and dispatched_at is null and provider_notice_json is not null
-            on conflict do nothing
-            """,UUID.nameUUIDFromBytes(("chat-job-input:"+id).getBytes(java.nio.charset.StandardCharsets.UTF_8)),id);
-    }
     public void retry(String user,UUID id){
         // Same durable request, explicit user action, and proof that no remote inference was dispatched.
         if(jdbc.update("""
@@ -120,7 +146,7 @@ public class ChatQueueStore {
               and j.request_json is not null and j.provider_notice_json is not null
               and not exists(select 1 from chat_jobs other where other.conversation_id=j.conversation_id and other.id<>j.id
                 and (other.status in ('QUEUED','RUNNING') or other.status='NEEDS_REVIEW' and other.review_released_at is null))
-            """,id,user)!=1)throw new HermesException(409,"Não é seguro repetir este pedido. Confira o resultado da execução anterior.");
+            """,id,user)!=1)throw new LocalModelException(409,"Não é seguro repetir este pedido. Confira o resultado da execução anterior.");
         jdbc.update("delete from proactive_messages where source='chat-job-notice' and source_id=?",id);
     }
     public void finish(Work work,String status,ChatResponse result,String notice){
@@ -149,15 +175,39 @@ public class ChatQueueStore {
     }
     public void waitAgain(Work work){waitAgain(work,(int)Math.min(60,2L*work.attempts()));}
     public void waitAgain(Work work,int delaySeconds){
+        waitAgain(work,delaySeconds,"Aguardando disponibilidade da Ayla. Seu pedido continua salvo na fila.");
+    }
+    public void waitAgain(Work work,int delaySeconds,String notice){
         if(delaySeconds<1||delaySeconds>60)throw new IllegalArgumentException("Invalid retry delay");
         jdbc.update("""
                 update chat_jobs set status='QUEUED',lease_until=null,lease_token=null,dispatched_at=null,
-                  available_at=now()+(? * interval '1 second'),notice='Aguardando disponibilidade da Ayla. Seu pedido continua salvo na fila.'
+                  available_at=now()+(? * interval '1 second'),notice=?
                 where id=? and lease_token=? and status='RUNNING' and dispatched_at is null
-                """,delaySeconds,work.id(),work.token());
+                """,delaySeconds,notice,work.id(),work.token());
     }
     public void heartbeat(Work work){jdbc.update("update chat_jobs set lease_until=now()+interval '2 minutes' where id=? and lease_token=? and status='RUNNING'",work.id(),work.token());}
     public void recover(){
+        // Do not let an already-attempted retry wait block newer turns in the
+        // same conversation while the local model is unavailable.
+        jdbc.update("""
+                update chat_jobs set status='FAILED',finished_at=now(),
+                  notice='A Ayla não conseguiu iniciar este pedido dentro do limite. O pedido continua disponível para uma nova tentativa.',
+                  provider_notice_json=coalesce(provider_notice_json,'{"type":"queued_timeout"}')
+                where status='QUEUED' and attempts>0
+                  and created_at<now()-interval '2 minutes'
+                """);
+        // A worker can keep renewing its lease while blocked inside a local
+        // model call.  That must not freeze every later WhatsApp turn in the
+        // same conversation forever.  Before inference is dispatched there is
+        // no remote side effect to repeat, so fail the stuck attempt and let
+        // the user retry it explicitly.
+        jdbc.update("""
+                update chat_jobs set status='FAILED',finished_at=now(),lease_token=null,lease_until=null,
+                  notice='A Ayla demorou mais que o limite para iniciar o processamento. O pedido continua disponível para uma nova tentativa.',
+                  provider_notice_json=coalesce(provider_notice_json,'{"type":"local_model_timeout"}')
+                where status='RUNNING' and dispatched_at is null
+                  and started_at<now()-interval '90 seconds'
+                """);
         jdbc.update("""
                 update chat_jobs set status='QUEUED',lease_token=null,lease_until=null,available_at=now()
                 where status='RUNNING' and lease_until<now() and dispatched_at is null
@@ -170,10 +220,10 @@ public class ChatQueueStore {
         persistNotices();
         jdbc.update("delete from chat_jobs where delivered_at is not null and finished_at<now()-interval '7 days'");
     }
-    public List<Map<String,Object>> blockedProfiles(){
+    public List<Map<String,Object>> blockedConversations(){
         return jdbc.queryForList("""
-                select distinct j.user_id,u.hermes_profile,j.conversation_id,c.hermes_session_id
-                from chat_jobs j join chat_users u on u.user_id=j.user_id join chat_conversations c on c.id=j.conversation_id
+                select distinct j.user_id,j.conversation_id
+                from chat_jobs j
                 where j.status='NEEDS_REVIEW' and j.review_released_at is null limit 10
                 """);
     }

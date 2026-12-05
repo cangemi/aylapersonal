@@ -10,13 +10,30 @@ test('recovery accepts only an owned active group confirmed to have one particip
     const window={require(name){
         if(name==='WAWebCollections')return{Chat:{getModelsArray:()=>[chat]}};
         if(name==='WAWebUserPrefsMeUser')return{isMeAccount:value=>value==='me'};
-        return{queryGroupJob:async()=>({status:'success',groupInfo:{participants:Array(serverCount).fill({})}})};
+        return{queryGroupJob:async()=>({status:'success',groupInfo:{participants:Array(serverCount).fill({id:'me'})}})};
     }};
     const run=()=>vm.runInNewContext(`(${findPersonalGroupInPage.toString()})()`,{window});
     assert.equal(await run(),id);
     serverCount=2;assert.equal(await run(),null);
     serverCount=1;size=2;assert.equal(await run(),null);
     size=1;chat.groupMetadata.owner='someone-else';assert.equal(await run(),null);
+});
+
+test('personal groups can be recovered using the connected phone and LID identities', async()=>{
+    const owner={_serialized:'5511000000000@c.us'},lid={_serialized:'900000000000000@lid'};
+    const chats=['Ayla','Ayla-teste'].map((name,index)=>({name,id:{server:'g.us',_serialized:`12036300000000000${index}@g.us`},
+        groupMetadata:{owner,size:1}}));
+    let participant=lid;
+    const window={require(name){
+        if(name==='WAWebCollections')return{Chat:{getModelsArray:()=>chats}};
+        if(name==='WAWebUserPrefsMeUser')return{getMaybeMePnUser:()=>owner,getMaybeMeLidUser:()=>lid};
+        return{queryGroupJob:async()=>({status:'success',groupInfo:{participants:[{lid:participant}]}})};
+    }};
+    const run=name=>vm.runInNewContext(`(${findPersonalGroupInPage.toString()})(name)`,{window,name});
+    assert.equal(await run('Ayla-teste'),chats[1].id._serialized);
+    assert.equal(await run('Ayla'),chats[0].id._serialized);
+    participant={_serialized:'900000000000001@lid'};
+    assert.equal(await run('Ayla-teste'),null);
 });
 
 test('refreshes group permissions before setting the avatar without serializing messages or participants',async()=>{

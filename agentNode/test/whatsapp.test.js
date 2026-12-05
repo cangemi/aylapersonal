@@ -59,6 +59,38 @@ function dedicatedFixture() {
     return {...f, peer};
 }
 
+test('local Ayla-teste has its own saved group and is unavailable outside the local configuration', async () => {
+    const f=fixture();
+    const normal='120363000000000001@g.us', testId='120363000000000002@g.us';
+    const saved={personal_group_chat_id:normal};
+    f.repository.instance=async()=>saved;
+    await assert.rejects(f.manager.createPersonalChat(true), {status:404});
+    f.manager.config.localTestGroup=true;
+    f.repository.savePersonalGroup=async (id,localTest)=>{
+        assert.equal(localTest,true);
+        saved.personal_test_group_chat_id=id;
+    };
+    const authorize=f.repository.authorize.bind(f.repository);
+    f.repository.authorize=(input,actor,localTest)=>{
+        assert.equal(localTest,true);
+        return authorize(input,actor);
+    };
+    f.client.findPersonalGroup=async name=>{assert.equal(name,'Ayla-teste');return null;};
+    let created=0;
+    f.client.createGroup=async (name,participants)=>{
+        assert.equal(name,'Ayla-teste');
+        assert.deepEqual(participants,[]);
+        created++;
+        return {gid:testId};
+    };
+    assert.equal((await f.manager.createPersonalChat(true)).chat.chatId,testId);
+    assert.equal((await f.manager.createPersonalChat(true)).created,false);
+    assert.equal(created,1);
+    const status=await f.manager.status();
+    assert.equal(status.personalChatId,normal);
+    assert.equal(status.personalTestChatId,testId);
+});
+
 test('dedicated mode requires both different accounts and rejects messages from third parties and the sending account', async () => {
     const f = dedicatedFixture();
     f.peer.manager.phase = 'disconnected';

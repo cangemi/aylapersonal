@@ -83,7 +83,7 @@ class HouseholdDatabaseTests {
     @Test void frontendAndAgentShareLiveDataAndAgentBatchesAreAtomicAndScoped() throws Exception {
         String user="household-"+UUID.randomUUID();
         var conversation=conversations.newConversation(user,"Compras");
-        turns.begin(user,conversation.conversationId(),"Coloca leite e café na lista.");
+        UUID turn=turns.begin(user,conversation.conversationId(),"Coloca leite e café na lista.");
         var api=MockMvcBuilders.webAppContextSetup(context).build();
         api.perform(options("/api/v1/pantry/items").header("Origin","http://localhost:5173")
                 .header("Access-Control-Request-Method","POST").header("Access-Control-Request-Headers","Content-Type, Idempotency-Key"))
@@ -92,23 +92,22 @@ class HouseholdDatabaseTests {
                 .header("Access-Control-Request-Method","POST")).andExpect(status().isForbidden());
         api.perform(post("/api/v1/shopping-list/items").principal(()->user).contentType("application/json").content("{\"name\":\"Leite\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"));
-        String auth="Bearer household-integration-test-key-1234567890";
-        api.perform(post("/internal/hermes/household/list").header("Authorization",auth).header("X-Ayla-Session",conversation.sessionId())
-                .contentType("application/json").content("{\"target\":\"SHOPPING\",\"query\":\"leite\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
-        api.perform(post("/internal/hermes/household/list").header("Authorization","Bearer wrong").header("X-Ayla-Session",conversation.sessionId())
-                .contentType("application/json").content("{\"target\":\"PANTRY\"}"))
-                .andExpect(status().isUnauthorized());
+        var bridge=context.getBean(ayla.household.HouseholdBridge.class);
+        var json=tools.jackson.databind.json.JsonMapper.builder().build();
+        var read=json.readValue("{\"target\":\"SHOPPING\",\"query\":\"leite\"}",ayla.household.HouseholdBridge.Read.class);
+        assertThat(((java.util.Map<?,?>)bridge.list(conversation.sessionId(),read)).get("total")).isEqualTo(1L);
+        assertThatThrownBy(()->bridge.list("unknown",read)).isInstanceOf(ayla.household.HouseholdException.class);
         String invalid="""
                 {"actions":[{"operation":"SHOPPING_SAVE","item":{"name":"Café"}},
                   {"operation":"PANTRY_SAVE","item":{"name":"Arroz","unit":"KG"}}]}
                 """;
-        api.perform(post("/internal/hermes/household/apply").header("Authorization",auth).header("X-Ayla-Session",conversation.sessionId())
-                .contentType("application/json").content(invalid)).andExpect(status().isBadRequest());
+        var invalidBatch=json.readValue(invalid,ayla.household.HouseholdBridge.Apply.class);
+        assertThatThrownBy(()->bridge.apply(conversation.sessionId(),turn,invalidBatch))
+                .isInstanceOf(ayla.household.HouseholdException.class);
         assertThat(service.shoppingList(user,"cafe",Status.PENDING,0,50).total()).isZero();
         String valid="{\"actions\":[{\"operation\":\"SHOPPING_SAVE\",\"item\":{\"name\":\"Café\"}}]}";
-        for(int i=0;i<2;i++) api.perform(post("/internal/hermes/household/apply").header("Authorization",auth).header("X-Ayla-Session",conversation.sessionId())
-                .contentType("application/json").content(valid)).andExpect(status().isOk());
+        var validBatch=json.readValue(valid,ayla.household.HouseholdBridge.Apply.class);
+        for(int i=0;i<2;i++) bridge.apply(conversation.sessionId(),turn,validBatch);
         var coffee=service.shoppingList(user,"café",Status.PENDING,0,50).items().getFirst();
         assertThat(service.shoppingList(user,"café",Status.PENDING,0,50).total()).isEqualTo(1);
         api.perform(patch("/api/v1/shopping-list/items/"+coffee.id()).principal(()->user).contentType("application/json")

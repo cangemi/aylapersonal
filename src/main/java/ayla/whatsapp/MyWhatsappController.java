@@ -25,6 +25,7 @@ public class MyWhatsappController {
     @PostMapping("/disconnect") public ResponseEntity<Object> disconnect(@Parameter(hidden = true) Principal p) { return result(gateway.post("/disconnect", identity.resolve(p))); }
     @PostMapping("/logout") public ResponseEntity<Object> logout(@Parameter(hidden = true) Principal p) { return result(gateway.post("/logout", identity.resolve(p))); }
     @PostMapping("/personal-chat") public ResponseEntity<Object> personalChat(@Parameter(hidden = true) Principal p) { return result(gateway.post("/personal-chat", identity.resolve(p))); }
+    @PostMapping("/personal-chat/test") public ResponseEntity<Object> personalTestChat(@Parameter(hidden = true) Principal p) { return result(gateway.post("/personal-chat/test", identity.resolve(p))); }
         @PostMapping("/restart") public ResponseEntity<Object> restart(@Parameter(hidden = true) Principal p) { return result(gateway.post("/restart", identity.resolve(p))); }
     @GetMapping("/chats") public ResponseEntity<Object> chats(@Parameter(hidden = true) Principal p) { return result(gateway.get("/chats", identity.resolve(p))); }
         @PostMapping("/chats") public ResponseEntity<Object> createChat(@RequestBody java.util.Map<String, Object> input, @Parameter(hidden = true) Principal p) { return result(gateway.write("POST", "/chats", input, identity.resolve(p))); }

@@ -18,7 +18,7 @@ public class MonitoringFilter extends OncePerRequestFilter {
     private final MonitoringService service;
     public MonitoringFilter(MonitoringService service){this.service=service;}
     @Override protected boolean shouldNotFilter(HttpServletRequest request){
-        String uri=request.getRequestURI();return request.getMethod().equals("OPTIONS")||!(uri.startsWith("/api/v1/")||uri.startsWith("/internal/hermes/"));
+        String uri=request.getRequestURI();return request.getMethod().equals("OPTIONS")||!(uri.startsWith("/api/v1/"));
     }
     @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain) throws ServletException,IOException {
         UUID id=UUID.randomUUID();Instant at=Instant.now();long start=System.nanoTime();Throwable escaped=null;
@@ -31,14 +31,14 @@ public class MonitoringFilter extends OncePerRequestFilter {
                 String uri=req.getRequestURI();
                 boolean noise=uri.startsWith("/api/v1/monitoring")||uri.startsWith("/api/v1/chat/jobs")
                         ||(req.getMethod().equals("GET")&&Set.of("/api/v1/calendar/reminders","/api/v1/calendar/google").contains(uri))
-                        ||Set.of("/api/v1/whatsapp/status","/api/v1/whatsapp/qr","/api/v1/hermes/status").contains(uri);
+                        ||Set.of("/api/v1/whatsapp/status","/api/v1/whatsapp/qr").contains(uri);
                 if(status>=400||!noise) {
                     var auth=SecurityContextHolder.getContext().getAuthentication();
                     Object principal=auth==null?null:auth.getPrincipal();
                     String user=req.getAttribute(MonitoringContext.USER) instanceof String value?value:principal instanceof Identity value?value.userId():null;
                     String source=principal instanceof Identity?"WEB":"ANONYMOUS";
                     if(auth!=null&&auth.getAuthorities().stream().anyMatch(a->a.getAuthority().equals("ROLE_WHATSAPP")))source="WHATSAPP";
-                    if(auth!=null&&auth.getAuthorities().stream().anyMatch(a->a.getAuthority().equals("ROLE_HERMES")))source="HERMES";
+
                     if(user!=null&&source.equals("ANONYMOUS"))source="WEB";
                     String route=req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String value?value:safeFallback(uri);
                     String action=action(req,route);
@@ -59,9 +59,9 @@ public class MonitoringFilter extends OncePerRequestFilter {
     }
     private static String cut(String value,int size){return value==null?null:value.substring(0,Math.min(value.length(),size));}
     private static String safeFallback(String uri){
-        for(String area:List.of("auth","chat","conversations","finance","investments","pantry","shopping-list","memories","whatsapp","hermes","monitoring","calendar"))
+        for(String area:List.of("auth","chat","conversations","finance","investments","pantry","shopping-list","memories","whatsapp","monitoring","calendar"))
             if(uri.equals("/api/v1/"+area)||uri.startsWith("/api/v1/"+area+"/"))return "/api/v1/"+area+"/[acesso não concluído]";
-        return uri.startsWith("/internal/")?"/internal/hermes/[acesso não concluído]":"/api/v1/[rota não encontrada]";
+        return uri.startsWith("/internal/")?"/internal/[acesso não concluído]":"/api/v1/[rota não encontrada]";
     }
     private static String action(HttpServletRequest req,String route){
         if(req.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE) instanceof HandlerMethod handler){

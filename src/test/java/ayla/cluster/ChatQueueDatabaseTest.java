@@ -40,7 +40,7 @@ class ChatQueueDatabaseTest {
     @Test void replicasProcessOneHeadPerConversationInOrderAndDeduplicateRetries() throws Exception {
         UUID first=add(conversationA,"first"),second=add(conversationA,"second"),other=add(conversationB,"other");
         assertThat(add(conversationA,"first")).isEqualTo(first);
-        assertThatThrownBy(()->one.existing("alice","first","b".repeat(64),"WEB",null)).isInstanceOf(ayla.hermes.HermesException.class);
+        assertThatThrownBy(()->one.existing("alice","first","b".repeat(64),"WEB",null)).isInstanceOf(ayla.localmodel.LocalModelException.class);
         List<ChatQueueStore.Work> claimed;
         try(var executor=Executors.newVirtualThreadPerTaskExecutor()){
             var a=executor.submit(one::claim);var b=executor.submit(two::claim);
@@ -58,24 +58,8 @@ class ChatQueueDatabaseTest {
         assertThat(one.get("alice",first,null).result().response()).isEqualTo("Resposta");
         one.acknowledge("alice",first,null);
         assertThat(one.pending("alice",conversationA,null).stream().map(ChatQueueStore.Job::id)).doesNotContain(first);
-        assertThatThrownBy(()->two.get("bob",first,null)).isInstanceOf(ayla.hermes.HermesException.class);
+        assertThatThrownBy(()->two.get("bob",first,null)).isInstanceOf(ayla.localmodel.LocalModelException.class);
         assertThat(jdbc.queryForObject("select request_json is null from chat_jobs where id=?",Boolean.class,first)).isTrue();
-    }
-    @Test void providerRetryReusesOnlyARequestThatWasNeverSentAndPersistsItsNotice(){
-        UUID id=add(conversationA,"limited");
-        var limited=new ayla.hermes.ProviderUsageData.Limited("Modelo limitado",Map.of("status","RATE_LIMITED","model","model-one","serverNow",java.time.Instant.now()));
-        one.limitedBeforeDispatch("alice",id,limited);
-        assertThat(two.get("alice",id,null).retryable()).isTrue();
-        assertThat(two.get("alice",id,null).availability()).containsEntry("model","model-one");
-        assertThat(jdbc.queryForObject("select count(*) from proactive_messages where source_id=?",Integer.class,id)).isEqualTo(2);
-        two.retry("alice",id);
-        assertThat(two.get("alice",id,null).status()).isEqualTo("QUEUED");
-        var work=one.claim();assertThat(work.id()).isEqualTo(id);
-        one.dispatched(work);one.providerNotice(work,limited.availability());
-        one.finish(work,"NEEDS_REVIEW",null,"Modelo limitado");
-        assertThat(two.get("alice",id,null).retryable()).isFalse();
-        assertThatThrownBy(()->two.retry("alice",id)).isInstanceOf(ayla.hermes.HermesException.class);
-        assertThat(jdbc.queryForObject("select count(*) from proactive_messages where source='chat-job-input' and source_id=?",Integer.class,id)).isZero();
     }
     @Test void restartRecoversOnlyUndispatchedWorkAndNeverReplaysAnUncertainMutation(){
         UUID safe=add(conversationA,"safe"),uncertain=add(conversationB,"uncertain");
@@ -89,7 +73,7 @@ class ChatQueueDatabaseTest {
         assertThat(jdbc.queryForObject("select count(*) from proactive_messages where source='chat-job-notice' and source_id=?",Integer.class,uncertain)).isEqualTo(1);
         assertThat(two.claim().id()).isEqualTo(safe);
         assertThat(two.claim()).isNull();
-        assertThatThrownBy(()->one.dispatched(safeWork)).isInstanceOf(ayla.hermes.HermesException.class);
+        assertThatThrownBy(()->one.dispatched(safeWork)).isInstanceOf(ayla.localmodel.LocalModelException.class);
         assertThat(one.allowed(uncertainWork)).isTrue();
         jdbc.update("update auth_accounts set enabled=false where user_id='alice'");
         assertThat(one.allowed(uncertainWork)).isFalse();

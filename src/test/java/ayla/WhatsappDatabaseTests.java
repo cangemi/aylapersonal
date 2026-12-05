@@ -49,27 +49,17 @@ class WhatsappDatabaseTests {
         if (!running.waitFor(45,TimeUnit.SECONDS)) {running.destroyForcibly();throw new AssertionError("Node PostgreSQL test timed out");}
         assertThat(running.exitValue()).withFailMessage(Files.readString(log)).isZero();
     }
-    @Test void voiceSettingsSurviveNewServiceInstancesAndDriveSynthesis() {
-        var dashboard=org.mockito.Mockito.mock(ayla.hermes.HermesDashboardClient.class);
-        var service=new ayla.hermes.VoiceSettingsService(jdbc,dashboard);
-        String user="voice-settings-"+UUID.randomUUID(),profile="voice-"+UUID.randomUUID();
-        jdbc.update("insert into chat_users(user_id,hermes_profile,created_at) values (?,?,now())",user,profile);
-        var scope=org.mockito.Mockito.mock(ayla.hermes.HermesUserScope.class);
-        org.mockito.Mockito.when(scope.owner(user)).thenReturn(true);
-        org.mockito.Mockito.when(scope.profile(user,true)).thenReturn(profile);
-        org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,"setScope",scope);
+    @Test void voiceSettingsSurviveNewServiceInstances() {
+        var service=new ayla.voice.VoiceSettingsService(jdbc,"local-owner");
         var initial=service.get();
-        assertThat(initial.voice()).isEqualTo("pt-BR-FranciscaNeural");
+        assertThat(initial.voice()).isEqualTo("female-portuguese");
         assertThat(initial.speed()).isEqualByComparingTo("1.02");
         assertThat(initial.pitchHz()).isEqualTo(2);
-        var changed=new ayla.hermes.VoiceSettings("pt-BR-ThalitaMultilingualNeural",new java.math.BigDecimal("0.95"),-3);
+        var changed=new ayla.voice.VoiceSettings("male-portuguese",new java.math.BigDecimal("0.95"),-3);
         try {
             service.update(changed);
-            var reloaded=new ayla.hermes.VoiceSettingsService(jdbc,dashboard);
-            org.springframework.test.util.ReflectionTestUtils.invokeMethod(reloaded,"setScope",scope);
+            var reloaded=new ayla.voice.VoiceSettingsService(jdbc,"local-owner");
             assertThat(reloaded.get()).isEqualTo(changed);
-            reloaded.speak(profile,"Oi!");
-            org.mockito.Mockito.verify(dashboard).speak(profile,"Oi!",changed);
         } finally {service.update(initial);}
     }
     @Test void spontaneousVoiceCooldownPersistsPerConversationAndIsReservedOnlyOnce() {

@@ -36,41 +36,41 @@ public class AiUsageService {
         return value instanceof String text && text.matches("[A-Za-z0-9][A-Za-z0-9._:/@+\\-]{0,159}")
                 && !text.contains("://") ? text : null;
     }
-    private static Map<?,?> map(Object value) { return value instanceof Map<?,?> m ? m : Map.of(); }
-
-    public void record(String profile,Map<String,Object> request,Map<String,Object> response,int status,long durationMs) {
+    public void record(String user, String model, String purpose, Map<String,Object> result, int status, long durationMs) {
+        record(user, "ollama", model, purpose, result, status, durationMs);
+    }
+    public void record(String user, String provider, String model, String purpose, Map<String,Object> result, int status, long durationMs) {
         try {
-            var result=response==null?Map.<String,Object>of():response;
-            var usage=map(result.get("usage"));
-            var runtime=map(result.get("runtime"));
-            if(runtime.isEmpty()) runtime=map(usage.get("runtime"));
-            Long input=tokens(usage.containsKey("input_tokens")?usage.get("input_tokens"):usage.get("prompt_tokens"));
-            Long output=tokens(usage.containsKey("output_tokens")?usage.get("output_tokens"):usage.get("completion_tokens"));
-            Long total=tokens(usage.get("total_tokens"));
-            if(total==null && input!=null && output!=null) {
-                try {total=Math.addExact(input,output);} catch(ArithmeticException ignored) { /* Unknown, never overflow. */ }
-            }
-            var users=jdbc.queryForList("select user_id from chat_users where hermes_profile=:profile",Map.of("profile",profile),String.class);
-            String user=users.size()==1?users.getFirst():null;
+            Long input=result==null?null:tokens(result.get("prompt_eval_count"));
+            Long output=result==null?null:tokens(result.get("eval_count"));
+            Long total=input==null || output==null?null:Math.addExact(input,output);
             var auth=SecurityContextHolder.getContext().getAuthentication();
             String source=auth!=null && auth.getAuthorities().stream().anyMatch(a->a.getAuthority().equals("ROLE_WHATSAPP"))?"WHATSAPP":"WEB";
             var p=new MapSqlParameterSource().addValue("id",UUID.randomUUID()).addValue("time",java.sql.Timestamp.from(Instant.now()))
                     .addValue("user",user).addValue("source",source)
-                    .addValue("provider",modelId(runtime.get("provider"))).addValue("model",modelId(runtime.get("model")))
-                    .addValue("purpose",request.get("message") instanceof List<?>?"VISION":"CHAT")
+                    .addValue("provider",provider).addValue("model",modelId(model))
+                    .addValue("purpose",purpose)
                     .addValue("status",status).addValue("duration",Math.max(0,durationMs))
+                    .addValue("load",millis(result,"load_duration"))
+                    .addValue("prompt",millis(result,"prompt_eval_duration"))
+                    .addValue("generation",millis(result,"eval_duration"))
                     .addValue("input",input).addValue("output",output).addValue("total",total)
                     // Ties this call to the job or request that caused it, so the panel can show the full journey.
                     .addValue("request",correlation());
             jdbc.update("""
-                    insert into ai_usage_events(id,occurred_at,user_id,source,provider,model,purpose,status,duration_ms,input_tokens,output_tokens,total_tokens,request_id)
-                    values(:id,:time,:user,:source,:provider,:model,:purpose,:status,:duration,:input,:output,:total,:request)
+                    insert into ai_usage_events(id,occurred_at,user_id,source,provider,model,purpose,status,duration_ms,input_tokens,output_tokens,total_tokens,request_id,model_load_ms,prompt_ms,generation_ms)
+                    values(:id,:time,:user,:source,:provider,:model,:purpose,:status,:duration,:input,:output,:total,:request,:load,:prompt,:generation)
                     """,p);
         } catch (RuntimeException error) {
             // A metrics failure must never cause a repeated financial action or inference.
             LoggerFactory.getLogger(getClass()).warn("Não foi possível salvar uso da IA. tipo={}",error.getClass().getSimpleName());
         }
     }
+    private static Long millis(Map<String,Object> result,String field) {
+        Long nanoseconds=result==null?null:tokens(result.get(field));
+        return nanoseconds==null?null:nanoseconds/1_000_000;
+    }
+
     static String correlation(){
         String id=org.slf4j.MDC.get("requestId");
         return id!=null&&id.matches("[A-Za-z0-9_-]{1,64}")?id:null;
@@ -133,7 +133,7 @@ public class AiUsageService {
         var byModel=jdbc.queryForList("select e.provider,e.model,"+counters+table+" group by e.provider,e.model order by attempts desc limit 50",filter.params());
         return Map.of("totals",totals,"byModel",byModel,"componentUnit","UTF8_BYTES_LOCAL_JSON",
             "providerTokens","REPORTED_ONLY","componentTokensAvailable",false,"tenantScope","PERSONAL_USER",
-            "note","Observações internas do Hermes: não somar aos totais das chamadas à API acima. Cache só quando informado pelo provedor; componentes são tamanhos locais em bytes, não tokens. Tenant empresarial e custo não informados neste fluxo pessoal.");
+            "note","Observações de inferência históricas: não somar aos totais das chamadas à API acima. Cache só quando informado pelo provedor; componentes são tamanhos locais em bytes, não tokens. Tenant empresarial e custo não informados neste fluxo pessoal.");
     }
     public Map<String,Object> inferenceCalls(Instant from,Instant to,String userId,String source,int page,int size){
         if(page<0||page>10000||size<1||size>100)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Paginação inválida.");

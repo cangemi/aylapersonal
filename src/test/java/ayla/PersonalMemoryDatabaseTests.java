@@ -48,13 +48,13 @@ class PersonalMemoryDatabaseTests {
         var legitimate=new Fact("cachorro do usuario","posse",Kind.PET,"O usuário tem um cachorro.",Source.USER,"cachorro é meu",5,null);
         var invented=new Fact("cachorro do usuario","raca",Kind.PET,"É um labrador.",Source.USER,"É um labrador",4,null);
         assertThatThrownBy(()->memory.save(user,conversation.conversationId(),List.of(legitimate,invented)))
-                .isInstanceOf(ayla.hermes.HermesException.class);
+                .isInstanceOf(ayla.localmodel.LocalModelException.class);
         assertThat(memory.list(user)).isEmpty();
         assertThatThrownBy(()->memory.save(user,conversation.conversationId(),List.of(new Fact("cachorro do usuario","pelagem",Kind.PET,
                 "O usuário afirmou pelagem preta.",Source.USER,"Pelagem preta.",4,null))))
-                .isInstanceOf(ayla.hermes.HermesException.class);
+                .isInstanceOf(ayla.localmodel.LocalModelException.class);
         assertThatThrownBy(()->memory.save("another-user",conversation.conversationId(),List.of(legitimate)))
-                .isInstanceOf(ayla.hermes.HermesException.class);
+                .isInstanceOf(ayla.localmodel.LocalModelException.class);
     }
     @Test void forgottenAndExpiredFactsAreExcludedAndBridgeRejectsUntrustedSessions() {
         String user="memory-"+UUID.randomUUID();
@@ -65,16 +65,14 @@ class PersonalMemoryDatabaseTests {
                 new Fact("preferencias culinarias","cafe",Kind.PREFERENCE,"Gosta de café sem açúcar.",Source.USER,"Gosto de café sem açúcar",5,null)));
         assertThat(saved.getFirst().expiresAt()).isNotNull();
         assertThat(saved.get(1).expiresAt()).isNull();
-        assertThatThrownBy(()->memory.delete("another-user",saved.get(1).id())).isInstanceOf(ayla.hermes.HermesException.class);
+        assertThatThrownBy(()->memory.delete("another-user",saved.get(1).id())).isInstanceOf(ayla.localmodel.LocalModelException.class);
         memory.delete(user,saved.get(1).id());
         jdbc.update("update personal_memories set expires_at=now()-interval '1 day' where id=?",saved.getFirst().id());
         assertThat(memory.list(user)).isEmpty();
         assertThat(memory.context(user,"pão café")).isEmpty();
-        var bridge=new PersonalMemoryBridge(memory,jdbc,"a".repeat(32));
+        var bridge=new PersonalMemoryBridge(memory,jdbc);
         var command=new PersonalMemoryBridge.Command(null,"cachorro",null);
-        assertThatThrownBy(()->bridge.execute("Bearer wrong",conversation.sessionId(),"search",command))
-                .isInstanceOfSatisfying(ayla.hermes.HermesException.class,e->assertThat(e.status()).isEqualTo(401));
-        assertThatThrownBy(()->bridge.execute("Bearer "+"a".repeat(32),"unknown-session","search",command))
-                .isInstanceOfSatisfying(ayla.hermes.HermesException.class,e->assertThat(e.status()).isEqualTo(403));
+        assertThatThrownBy(()->bridge.execute("unknown-session","search",command))
+                .isInstanceOfSatisfying(ayla.localmodel.LocalModelException.class,e->assertThat(e.status()).isEqualTo(403));
     }
 }

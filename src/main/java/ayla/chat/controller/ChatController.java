@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/chat")
-@Tag(name = "Chat", description = "Converse com a Ayla e solicite pesquisas na internet.")
+@Tag(name = "Chat", description = "Converse com a Ayla e use suas ferramentas.")
 public class ChatController {
 
     
@@ -39,11 +39,10 @@ public class ChatController {
     }
     public ChatController(ChatService chatService, ayla.chat.session.ChatIdentity identity) {this(chatService,identity,null);}
     @PostMapping
-    @Operation(summary = "Enviar uma mensagem à Ayla", description = "Sem IDs, continua a conversa atual do usuário. conversationId escolhe uma conversa existente para este turno; searchRequired força a tentativa de pesquisa no Hermes.",
+    @Operation(summary = "Enviar uma mensagem à Ayla", description = "Sem IDs, continua a conversa atual do usuário. conversationId escolhe uma conversa existente para este turno.",
         requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
             content = @Content(mediaType = "application/json", schema = @Schema(implementation = ChatRequest.class), examples = {
                 @ExampleObject(name = "Conversa normal", value = "{\"message\":\"Oi, Ayla! Como você tá?\"}"),
-                @ExampleObject(name = "Pesquisa obrigatória", value = "{\"message\":\"Calendário oficial da FNCS 2026\",\"searchRequired\":true}"),
                 @ExampleObject(name = "Continuar conversa específica", value = "{\"message\":\"Vamos continuar\",\"conversationId\":\"ee64a34f-2c12-4b13-8661-ae361dfde15d\"}")
             })),
         responses = {
@@ -52,10 +51,10 @@ public class ChatController {
             @ApiResponse(responseCode = "400", description = "Campos inválidos ou identificadores incompatíveis", content = @Content(schema = @Schema(implementation = ayla.chat.dto.ChatErrorResponse.class))),
             @ApiResponse(responseCode = "401", description = "Autenticação necessária quando o modo pessoal estiver desativado", content = @Content(schema = @Schema(implementation = ayla.chat.dto.ChatErrorResponse.class))),
             @ApiResponse(responseCode = "404", description = "Conversa não encontrada para o usuário"),
-            @ApiResponse(responseCode = "409", description = "Modelo deixou de ser gratuito ou sessão foi atualizada"),
-            @ApiResponse(responseCode = "429", description = "Limite de uso do Hermes atingido"),
-            @ApiResponse(responseCode = "502", description = "Hermes não concluiu a resposta"),
-            @ApiResponse(responseCode = "503", description = "Hermes indisponível, sem modelo gratuito ou perfil não configurado")
+            @ApiResponse(responseCode = "409", description = "Conversa ocupada por outro pedido"),
+
+            @ApiResponse(responseCode = "502", description = "Ollama não concluiu a resposta"),
+            @ApiResponse(responseCode = "503", description = "Ollama local indisponível")
         })
     public Object chat(@jakarta.validation.Valid @RequestBody ChatRequest request,
                              @Parameter(hidden = true) java.security.Principal principal,
@@ -69,7 +68,8 @@ public class ChatController {
                 || (request.audios()!=null && !request.audios().isEmpty())
                 || (request.documents()!=null && !request.documents().isEmpty());
         boolean alarmConfirmPhrase = normalizedMessage.equals("ok") || normalizedMessage.equals("ok!") || normalizedMessage.equals("okay");
-        boolean interceptAlarmConfirmation = !hasMedia && alarmConfirmPhrase && alarms != null;
+        boolean interceptAlarmConfirmation = !Boolean.TRUE.equals(request.liveVoice())
+                && !hasMedia && alarmConfirmPhrase && alarms != null;
         if (interceptAlarmConfirmation) {
             String user = null;
             try {
@@ -85,7 +85,7 @@ public class ChatController {
             }
         }
         if (whatsappChat!=null) {
-            if(Boolean.TRUE.equals(request.liveVoice()))throw new ayla.hermes.HermesException(400,"O modo de voz está disponível no navegador.");
+            if(Boolean.TRUE.equals(request.liveVoice()))throw new ayla.localmodel.LocalModelException(400,"O modo de voz está disponível no navegador.");
             if (whatsapp==null) throw new ayla.whatsapp.WhatsappException(503,"Integração WhatsApp não configurada.");
             var access=whatsapp.resolve(authorization,whatsappChat,generation);
             if(queue!=null)return queued(access.userId(),new ChatRequest(request.message(),null,access.conversationId().toString(),request.searchRequired(),request.images(),request.audios(),request.audioReply(),request.documents(),request.whatsappContext()),requestKey,java.util.UUID.fromString(whatsappChat),prefer);
@@ -115,6 +115,14 @@ public class ChatController {
     public java.util.Map<String,Boolean> cancelVoice(@org.springframework.web.bind.annotation.PathVariable java.util.UUID id,java.security.Principal principal){
         return java.util.Map.of("cancelled",jobs.cancelVoiceBeforeDispatch(identity.resolve(principal),id));
     }
+    @PostMapping("/jobs/{id}/cancel")
+    public ayla.chat.queue.ChatQueueStore.Job cancel(@org.springframework.web.bind.annotation.PathVariable java.util.UUID id,
+                                                    java.security.Principal principal,
+                                                    @org.springframework.web.bind.annotation.RequestHeader(value="Authorization",defaultValue="") String authorization,
+                                                    @org.springframework.web.bind.annotation.RequestHeader(value="X-Ayla-WhatsApp-Chat",required=false) String whatsappChat){
+        java.util.UUID chat=whatsappChat==null?null:java.util.UUID.fromString(whatsappChat);
+        return queue.cancel(jobUser(principal,authorization,whatsappChat),id,chat);
+    }
     private String jobUser(java.security.Principal principal,String authorization,String whatsappChat){
         return whatsappChat==null?identity.resolve(principal):whatsapp.inspect(authorization,whatsappChat).userId();
     }
@@ -133,7 +141,7 @@ public class ChatController {
         String user=jobUser(principal,authorization,whatsappChat);
         java.util.UUID conversation=whatsappChat==null?conversationId:whatsapp.inspect(authorization,whatsappChat).conversationId();
         if(conversation==null&&whatsappChat!=null)return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(java.util.List.of());
-        if(conversation==null)throw new ayla.hermes.HermesException(400,"Informe a conversa.");
+        if(conversation==null)throw new ayla.localmodel.LocalModelException(400,"Informe a conversa.");
         return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(jobs.pending(user,conversation,whatsappChat==null?null:java.util.UUID.fromString(whatsappChat)));
     }
     @org.springframework.web.bind.annotation.PostMapping("/jobs/{id}/ack")

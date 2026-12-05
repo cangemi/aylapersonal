@@ -15,9 +15,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** Access tokens and service credentials have separate scopes; neither selects a user from a body. */
 public class AuthTokenFilter extends OncePerRequestFilter {
     private final AuthService auth;
-    private final byte[] hermesKey,whatsappKey;
-    public AuthTokenFilter(AuthService auth,String hermesKey,String whatsappKey) {
-        this.auth=auth;this.hermesKey=hermesKey.getBytes(StandardCharsets.UTF_8);this.whatsappKey=whatsappKey.getBytes(StandardCharsets.UTF_8);
+    private final byte[] whatsappKey;
+    public AuthTokenFilter(AuthService auth,String whatsappKey) {
+        this.auth=auth;this.whatsappKey=whatsappKey.getBytes(StandardCharsets.UTF_8);
     }
     private static String path(HttpServletRequest request) {return request.getRequestURI().substring(request.getContextPath().length());}
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -32,11 +32,7 @@ public class AuthTokenFilter extends OncePerRequestFilter {
             try {
                 if(!authorization.regionMatches(true,0,"Bearer ",0,7))throw new AuthException(401,"Use um token Bearer válido.");
                 String token=authorization.substring(7),role;Object identity;
-                if(path(request).startsWith("/internal/hermes/")) {
-                    if(!matches(hermesKey,token))throw new AuthException(401,"Integração não autorizada.");
-                    if(!path(request).equals("/internal/hermes/provider-events"))auth.requireActiveAgentSession(request.getHeader("X-Ayla-Session"));
-                    identity="hermes-internal";role="HERMES";
-                } else if((request.getHeader("X-Ayla-WhatsApp-Chat")!=null
+                if((request.getHeader("X-Ayla-WhatsApp-Chat")!=null
                         && ((request.getMethod().equals("POST")&&path(request).equals("/api/v1/chat"))
                         || (request.getMethod().equals("GET")&&(path(request).equals("/api/v1/chat/jobs")||path(request).matches("/api/v1/chat/jobs/[0-9a-fA-F-]{36}")))
                         || (request.getMethod().equals("POST")&&path(request).matches("/api/v1/chat/jobs/[0-9a-fA-F-]{36}/ack"))))

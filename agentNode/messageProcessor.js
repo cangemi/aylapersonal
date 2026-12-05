@@ -6,6 +6,11 @@ function formatReply(text) {
     const body = String(text || '').trim().replace(/^-+\s*ayla\s*-+\s*/i, '').trim();
     return `${HEADER}\n\n${body}`;
 }
+function validAudio(audio) {
+    return audio && ['audio/ogg','audio/mpeg'].includes(audio.mimeType)
+        && typeof audio.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)
+        && Buffer.byteLength(audio.data,'base64') <= 6*1024*1024;
+}
 function createMessageProcessor(config, http = axios, wait = sleep) {
     const active = new Set();
     const unconfirmed = new Map();
@@ -20,7 +25,7 @@ function createMessageProcessor(config, http = axios, wait = sleep) {
                 catch (error) { if (error.response && ![502, 503, 504].includes(error.response.status)) throw error; }
             }
             const result = job.status === 'COMPLETED' ? job.result : { response: job.message || 'Não consegui concluir esse pedido.' };
-            return { text: String(result.response || '').trim(), ...(result.audio ? { audio: result.audio, textSupplement:result.textSupplement } : {}), jobId: job.id,
+            return { text: String(result.response || '').trim(), ...(validAudio(result.audio) ? { audio: result.audio, textSupplement:result.textSupplement } : {}), jobId: job.id,
                 release: () => active.delete(job.id),
                 acknowledge: async () => {
                     unconfirmed.set(job.id, contact);
@@ -44,14 +49,10 @@ function createMessageProcessor(config, http = axios, wait = sleep) {
         } catch (error) {
             // Only these explicit STT failures guarantee the financial agent has not run.
             const preAgentFailures = new Set([
-                'Configure a senha do painel Hermes para transcrever áudios.',
-                'Não consegui autenticar a transcrição no Hermes.',
-                'O serviço local de mídia do Hermes está indisponível.',
-                'O Hermes não conseguiu concluir a operação de mídia agora.',
-                'A transcrição deve estar configurada como local no Hermes.',
-                'Não consegui entender o áudio. Pode repetir ou escrever a mensagem?',
+                'A transcrição local está indisponível.',
+                'Não consegui entender o áudio. Pode falar de novo?',
             ]);
-            if (audios.length && error.response?.data?.provider === 'hermes'
+            if (audios.length && error.response?.data?.provider === 'ollama'
                     && [422, 503].includes(error.response.status)
                     && preAgentFailures.has(error.response.data.response)) {
                 error.userMessage = 'Não consegui transcrever esse áudio agora. Pode reenviar ou escrever a mensagem?';
@@ -63,9 +64,7 @@ function createMessageProcessor(config, http = axios, wait = sleep) {
         const reply = String(response.data.response || '').trim();
         if (!reply) throw new Error('A API retornou uma resposta vazia.');
         const audio=response.data.audio;
-        if (audio && ['audio/ogg','audio/mpeg'].includes(audio.mimeType)
-                && typeof audio.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(audio.data)
-                && Buffer.byteLength(audio.data,'base64') <= 6*1024*1024) return {text:reply,audio,textSupplement:response.data.textSupplement};
+        if (validAudio(audio)) return {text:reply,audio,textSupplement:response.data.textSupplement};
         return reply;
     };
     processMessage.recover = async contact => {

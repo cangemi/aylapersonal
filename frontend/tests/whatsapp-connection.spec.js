@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-async function fixture(page, { onboarding = false, hermesReady = false } = {}) {
+async function fixture(page, { onboarding = false } = {}) {
   page.on('pageerror', (error) => {
     throw error
   })
@@ -34,15 +34,6 @@ async function fixture(page, { onboarding = false, hermesReady = false } = {}) {
       state.ready = false
       response = state
     } else if (path.endsWith('/qr')) response = {}
-    else if (path === '/me/hermes/status')
-      response = {
-        provisioned: true,
-        ready: hermesReady,
-        connected: true,
-        loggedIn: true,
-        message: 'Hermes preparado para concluir.',
-      }
-    else if (path === '/me/hermes/provision') response = { ready: true }
     else if (path === '/finance/summary')
       response = { balanceCents: 0, period: { incomeCents: 0, expenseCents: 0 }, series: [] }
     else if (['/finance/entries', '/shopping-list/items', '/pantry/items'].includes(path))
@@ -56,29 +47,56 @@ async function fixture(page, { onboarding = false, hermesReady = false } = {}) {
   return { state, requests }
 }
 
+test('local WhatsApp can create the test primary alongside the regular primary', async ({ page }) => {
+  const { state } = await fixture(page)
+  Object.assign(state, { connected: true, ready: true, state: 'ready', personalChatId: 'regular@g.us' })
+  await page.goto('/whatsapp')
+  await expect(page.getByRole('button', { name: 'Continuar conversa com Ayla' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Criar Ayla-teste' })).toHaveCount(0)
+  state.localTestGroup = true
+  await page.route('**/api/v1/me/whatsapp/personal-chat/test', (route) => {
+    expect(route.request().method()).toBe('POST')
+    state.personalTestChatId = 'test@g.us'
+    return route.fulfill({ json: { created: true, pictureUpdated: true } })
+  })
+  await page.reload()
+  await page.getByRole('button', { name: 'Criar Ayla-teste' }).click()
+  await expect(page.getByRole('button', { name: 'Continuar no Ayla-teste' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continuar conversa com Ayla' })).toBeEnabled()
+})
+
+test('the local chat dialog prepares Ayla-teste instead of replacing the regular primary', async ({ page }) => {
+  const { state, requests } = await fixture(page)
+  Object.assign(state, { connected: true, ready: true, state: 'ready', localTestGroup: true, personalChatId: 'regular@g.us' })
+  await page.route('**/api/v1/me/whatsapp/personal-chat/test', (route) =>
+    route.fulfill({ json: { created: true, pictureUpdated: true } }),
+  )
+  await page.goto('/chat')
+  await page.getByRole('button', { name: 'Começar uma conversa com Ayla no WhatsApp' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('A conversa principal anterior', { exact: false })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Começar conversa com Ayla-teste' }).click()
+  await expect(dialog.getByRole('status')).toContainText('Ayla-teste')
+  expect(requests.some(({ path }) => path === '/me/whatsapp/personal-chat')).toBeFalsy()
+})
+
 test('onboarding keeps the WhatsApp step optional, including unavailable and partial connections', async ({
   page,
 }) => {
   const { requests } = await fixture(page, { onboarding: true })
   await page.goto('/configuracao-inicial')
-  await expect(page.locator('.onboarding-steps li')).toHaveCount(4)
+  await expect(page.locator('.onboarding-steps li')).toHaveCount(3)
   await expect(page.locator('.onboarding-steps li.done')).toHaveCount(2)
   await expect(
     page.getByText('Converse com a Ayla pelo chat do site ou conecte-a ao seu WhatsApp', {
       exact: false,
     }),
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Concluir', exact: true })).toBeDisabled()
   await page.getByRole('radio', { name: 'Usar um número exclusivo' }).check()
   await expect(page.getByRole('heading', { name: 'WhatsApp exclusivo da Ayla' })).toBeVisible()
   await page.getByRole('button', { name: 'Pular por enquanto' }).click()
-  await expect(page.getByRole('heading', { name: 'Conecte sua conta ao Hermes' })).toBeVisible()
-  await expect(page.locator('.onboarding-steps li.skipped')).toContainText('WhatsApp')
-  await page.getByRole('button', { name: 'Voltar', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Leve a Ayla para o WhatsApp' })).toBeVisible()
-  await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '3')
-  await page.getByRole('button', { name: 'Pular por enquanto' }).click()
-  await expect(page.getByRole('heading', { name: 'Conecte sua conta ao Hermes' })).toBeVisible()
+  await expect(page).toHaveURL(/\/painel$/)
   expect(
     requests.filter((request) => /whatsapp\/(?:ayla\/)?connect$/.test(request.path)),
   ).toHaveLength(0)
@@ -88,33 +106,7 @@ test('onboarding keeps the WhatsApp step optional, including unavailable and par
         request.path === '/me/whatsapp/configuration' && request.body.mode === 'dedicated',
     ),
   ).toBeTruthy()
-  await page.route('**/api/v1/me/hermes/status', (route) =>
-    route.fulfill({ json: { provisioned: true, ready: true, message: 'Hermes pronto.' } }),
-  )
-  await page.getByRole('button', { name: 'Verificar conexão' }).click()
-  await page.getByRole('button', { name: 'Concluir', exact: true }).click()
-  await expect(page).toHaveURL(/\/$/)
   expect(requests.some((request) => request.path === '/auth/onboarding/complete')).toBeTruthy()
-})
-
-test('already prepared Hermes remains on screen so a skipped WhatsApp step can be revisited', async ({
-  page,
-}) => {
-  const { requests } = await fixture(page, { onboarding: true, hermesReady: true })
-  await page.goto('/configuracao-inicial')
-  await page.getByRole('button', { name: 'Pular por enquanto' }).click()
-  await expect(page.getByRole('button', { name: 'Concluir', exact: true })).toBeEnabled()
-  expect(requests.some((request) => request.path === '/auth/onboarding/complete')).toBeFalsy()
-  await page
-    .locator('.onboarding-steps')
-    .getByRole('button', { name: /WhatsApp/ })
-    .click()
-  await expect(page.getByRole('heading', { name: 'Leve a Ayla para o WhatsApp' })).toBeVisible()
-  await page
-    .locator('.onboarding-steps')
-    .getByRole('button', { name: /Nova senha/ })
-    .click()
-  await expect(page.getByRole('heading', { name: 'Sua senha está pronta' })).toBeVisible()
 })
 
 test('onboarding can skip WhatsApp even when the service is unavailable', async ({ page }) => {
@@ -125,7 +117,7 @@ test('onboarding can skip WhatsApp even when the service is unavailable', async 
   await page.goto('/configuracao-inicial')
   await expect(page.getByRole('alert')).toContainText('WhatsApp indisponível')
   await page.getByRole('button', { name: 'Pular por enquanto' }).click()
-  await expect(page.getByRole('heading', { name: 'Conecte sua conta ao Hermes' })).toBeVisible()
+  await expect(page).toHaveURL(/\/painel$/)
 })
 
 for (const path of ['/configuracao-inicial', '/whatsapp']) {

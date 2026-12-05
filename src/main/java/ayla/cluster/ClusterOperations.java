@@ -1,6 +1,6 @@
 package ayla.cluster;
 
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.sql.*;
 import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
@@ -53,6 +53,6 @@ public class ClusterOperations {
                     statement.setQueryTimeout(5);statement.setString(1,"ayla:"+key);statement.execute();
                 }catch(SQLException failure){connection.abort(Runnable::run);throw failure;}
             }
-        }catch(SQLException failure){throw new HermesException(503,"Não foi possível coordenar esta operação agora.");}
+        }catch(SQLException failure){throw new LocalModelException(503,"Não foi possível coordenar esta operação agora.");}
     }
 }

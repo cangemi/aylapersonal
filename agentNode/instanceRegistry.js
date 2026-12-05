@@ -26,8 +26,7 @@ class InstanceRegistry {
             const instanceId = await this.persistedInstanceIdFor(id,role);
             // Recheck after the database lookup so concurrent requests share one client.
             if (this.entries.has(entryKey)) { const entry=this.entries.get(entryKey);await entry.ready;return entry; }
-            const config = { ...this.config, ownerId: id, connectionRole: role,instanceId,
-                defaultProfile: id === this.config.ownerId ? 'default' : null };
+            const config = { ...this.config, ownerId: id, connectionRole: role, instanceId };
             const repository = this.createRepository(this.pool, config);
             const manager = this.createManager({ config, repository, store: this.createStore(this.pool, config) });
             if (role === 'user') manager.getAssistant = async () => (await this.get(id, 'ayla')).manager;

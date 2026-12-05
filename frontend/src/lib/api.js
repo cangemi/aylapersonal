@@ -69,6 +69,7 @@ async function decode(response) {
       data?.message ||
         data?.detail ||
         data?.error ||
+        (typeof data?.response === 'string' && data.response) ||
         `Não foi possível concluir (${response.status}).`,
       response.status,
     )
@@ -109,7 +110,7 @@ async function refresh(expectedToken) {
 }
 export async function api(
   path,
-  { method = 'GET', body, public: anonymous = false, headers = {}, signal, ...rest } = {},
+  { method = 'GET', body, public: anonymous = false, headers = {}, signal, stream = false, ...rest } = {},
 ) {
   const token = auth.session?.accessToken
   const userId = auth.session?.user?.id
@@ -137,7 +138,7 @@ export async function api(
       response = await send()
       if (response.status === 401 && userId === auth.session?.user?.id) setSession(null)
     }
-    return await decode(response)
+    return stream && response.ok ? response.body : await decode(response)
   } catch (error) {
     if (error instanceof ApiError || error.name === 'AbortError') throw error
     throw new ApiError('Não foi possível conectar à API. Confira se ela está em execução.', 0)

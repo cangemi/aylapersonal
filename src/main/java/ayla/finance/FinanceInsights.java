@@ -25,11 +25,36 @@ public class FinanceInsights {
     public record Trend(String direction, long slopeCentsPerMonth, List<Long> lineCents) {}
     public record Insights(String timezone, LocalDate today, List<Month> months, Current current, List<CategoryChange> categories,
                            List<Long> weekdayExpenseCents, Cumulative cumulative, Trend trend) {}
+    public record Forecast(String month, int monthsUsed, long incomeCents, long expenseCents, long netCents) {}
 
     private final JdbcTemplate jdbc;
     public FinanceInsights(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     private static Timestamp start(LocalDate date) { return Timestamp.from(date.atStartOfDay(FinanceService.ZONE).toInstant()); }
+
+    public Forecast forecast(String user) {
+        YearMonth current = YearMonth.now(FinanceService.ZONE);
+        return jdbc.queryForObject("""
+                select min(occurred_at) first_entry,
+                       coalesce(sum(amount_cents) filter (where type='INCOME'),0) income,
+                       coalesce(sum(amount_cents) filter (where type='EXPENSE'),0) expense
+                from financial_entries
+                where user_id=? and occurred_at>=? and occurred_at<?
+                """, (row, number) -> {
+            String next = current.plusMonths(1).toString();
+            var first = row.getTimestamp("first_entry");
+            if (first == null) return new Forecast(next, 0, 0, 0, 0);
+            var firstMonth = YearMonth.from(first.toInstant().atZone(FinanceService.ZONE));
+            int months = (int) firstMonth.until(current, java.time.temporal.ChronoUnit.MONTHS);
+            long income = average(row.getBigDecimal("income"), months);
+            long expense = average(row.getBigDecimal("expense"), months);
+            return new Forecast(next, months, income, expense, Math.subtractExact(income, expense));
+        }, user, start(current.minusMonths(3).atDay(1)), start(current.atDay(1)));
+    }
+
+    private static long average(java.math.BigDecimal total, int months) {
+        return total.divide(java.math.BigDecimal.valueOf(months), 0, java.math.RoundingMode.HALF_UP).longValueExact();
+    }
 
     public Insights insights(String user, int monthCount) {
         if (monthCount < 2 || monthCount > 24) throw new FinanceException(400, "Use de 2 a 24 meses.");

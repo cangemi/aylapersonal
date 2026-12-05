@@ -1897,6 +1897,12 @@ tr:last-child td {
 .thinking span {
   margin-left: 5px;
 }
+.thinking .thinking-stop {
+  margin-left: 6px;
+  min-height: 34px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
 .attachment-list {
   display: flex;
   gap: 7px;

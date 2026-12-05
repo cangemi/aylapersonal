@@ -23,12 +23,12 @@ public class MonitoringController {
     public MonitoringController(MonitoringService service,ChatIdentity identity){this.service=service;this.identity=identity;}
     private void owner(Identity user){if(user==null||!"OWNER".equals(user.role())||!identity.ownerId().equals(user.userId()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Área exclusiva do superadministrador.");}
     private ResponseEntity<?> result(Object value){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value);}
-    @GetMapping("/ai-usage") @Operation(summary="Consultar tokens informados pelo Hermes por usuário, modelo e dia",description="Contadores a partir da ativação. Inclui chat e análise visual; chamadas sem uso retornado ficam como não informadas. Não é uma fatura do provedor.")
+    @GetMapping("/ai-usage") @Operation(summary="Consultar tokens informados pelos provedores por usuário, modelo e dia",description="Contadores a partir da ativação. Inclui chat e análise visual; chamadas sem uso retornado ficam como não informadas. Não é uma fatura do provedor.")
     public ResponseEntity<?> aiUsage(@AuthenticationPrincipal Identity user,@RequestParam(required=false) Instant from,@RequestParam(required=false) Instant to,
             @RequestParam(required=false) String userId,@RequestParam(required=false) String source){
         owner(user);return result(aiUsage.overview(from,to,userId,source));
     }
-    @GetMapping("/ai-usage/inference") @Operation(summary="Listar métricas internas do Hermes sem conteúdo de mensagens")
+    @GetMapping("/ai-usage/inference") @Operation(summary="Listar métricas históricas de inferência sem conteúdo de mensagens")
     public ResponseEntity<?> inference(@AuthenticationPrincipal Identity user,@RequestParam(required=false) Instant from,@RequestParam(required=false) Instant to,
             @RequestParam(required=false) String userId,@RequestParam(required=false) String source,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size){
         owner(user);return result(aiUsage.inferenceCalls(from,to,userId,source,page,size));
@@ -64,7 +64,7 @@ public class MonitoringController {
     }
     @GetMapping("/traces/{reference}") @Operation(summary="Consultar a jornada de uma chamada à Ayla",
             description="Linha do tempo do recebimento da mensagem até a resposta: fila, chamadas ao modelo com tokens e entrega no WhatsApp.")
-    public ResponseEntity<?> trace(@AuthenticationPrincipal Identity user,@PathVariable String reference){owner(user);return result(service.trace(reference));}
+    public ResponseEntity<?> trace(@AuthenticationPrincipal Identity user,@PathVariable String reference){owner(user);return result(service.trace(reference,user.userId()));}
     @GetMapping("/events/{id}") @Operation(summary="Consultar detalhes técnicos de um evento")
     public ResponseEntity<?> detail(@AuthenticationPrincipal Identity user,@PathVariable UUID id){owner(user);return result(service.detail(id));}
     @GetMapping("/users") @Operation(summary="Listar usuários para filtrar o monitoramento")

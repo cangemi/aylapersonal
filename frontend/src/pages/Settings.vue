@@ -17,9 +17,8 @@ const owner = auth.session?.user?.role === 'OWNER',
   recovery = ref(''),
   voice = ref(null),
   voices = ref([]),
-  models = ref([]),
   config = ref({ model: '', instructions: '' }),
-  status = ref(null),
+  providerStatus = ref(null),
   busy = ref(false),
   preview = ref(null),
   previewSettings = ref(null),
@@ -167,18 +166,12 @@ async function load() {
     ],
     [
       'agente',
-      () =>
-        Promise.all([
-          api('/me/agent/configuration'),
-          api('/me/agent/models'),
-          owner ? api('/hermes/status') : null,
-        ]),
-      ([c, list, s]) => {
-        config.value = { model: c.model || '', instructions: c.instructions || '' }
-        models.value = list
-        status.value = s
+      () => api('/me/agent/configuration'),
+      (saved) => {
+        setAgentConfig(saved)
       },
     ],
+    ['provedor de IA', () => api('/me/agent/provider'), setProvider],
   ]
   await Promise.all(
     tasks.map(async ([name, fetch, save]) => {
@@ -301,14 +294,28 @@ async function createUser() {
     accountsApplied.value = ''
     accountsPage.value = 0
     await loadUsers()
-  }, 'Usuário criado. No primeiro acesso, ele poderá conectar a própria conta Nous.')
+  }, 'Usuário criado.')
 }
 async function saveAgent() {
   await api('/me/agent/configuration', {
     method: 'PUT',
-    body: { model: config.value.model || null, instructions: config.value.instructions || null },
+    body: { instructions: config.value.instructions || null },
   })
-  if (owner) status.value = await api('/hermes/status')
+}
+function setAgentConfig(saved) {
+  config.value = {
+    model: saved.model || '',
+    instructions: saved.instructions || '',
+  }
+}
+function setProvider(saved) {
+  providerStatus.value = saved
+}
+async function removeLegacyKey() {
+  setProvider(await api('/me/agent/provider', {
+    method: 'PUT',
+    body: { provider: 'ollama', removeKey: true },
+  }))
 }
 function refreshSettings() {
   error.value = ''
@@ -433,15 +440,6 @@ onMounted(() => {
       <p>Ajuste sua conta e a companhia que te acompanha.</p>
     </div>
     <span class="stat-icon lavender"><Icon name="settings" :size="24" /></span>
-  </div>
-  <div v-if="owner && status" class="banner info current-model" role="status">
-    <Icon name="sparkles" :size="18" />
-    <span
-      >Modelo em uso:
-      <strong>{{ status.model || 'indisponível no momento' }}</strong>
-      <small v-if="!config.model && status.model"> · escolha automática</small
-      ><small v-if="!status.ready"> · {{ status.message }}</small></span
-    >
   </div>
   <div class="tabs">
     <button
@@ -647,25 +645,13 @@ onMounted(() => {
     <div class="panel-heading">
       <div>
         <h2>Ayla, com a sua cara</h2>
-        <p>{{ status?.message || 'Configuração do agente Hermes' }}</p>
+        <p v-if="config.model">
+          {{ config.model }} · Ollama local
+        </p>
       </div>
-      <span class="tag green">Modelos gratuitos</span>
     </div>
     <form @submit.prevent="execute(saveAgent, 'Configuração da Ayla salva.')">
       <label
-        >Modelo<select v-model="config.model">
-          <option value="">Escolha automática · gratuito</option>
-          <option
-            v-if="config.model && !models.some((m) => m.model === config.model)"
-            :value="config.model"
-          >
-            {{ config.model }} (indisponível no catálogo atual)
-          </option>
-          <option v-for="m in models" :key="m.model" :value="m.model">{{ m.model }}</option></select
-        ><small
-          >O backend permite somente modelos confirmados como gratuitos no Hermes.</small
-        ></label
-      ><label
         >Suas preferências de conversa<textarea
           v-model="config.instructions"
           rows="7"
@@ -674,6 +660,15 @@ onMounted(() => {
         /><small>Complementam a personalidade da Ayla.</small></label
       ><button class="button primary" :disabled="busy">Salvar preferências</button>
     </form>
+  </section>
+  <section v-if="tab === 'agent' && providerStatus?.keySaved" class="panel settings-narrow">
+    <div class="panel-heading">
+      <h2>Chave de API antiga</h2>
+    </div>
+    <button class="button secondary" type="button" :disabled="busy"
+      @click="execute(removeLegacyKey, 'Chave removida.')">
+      Remover chave antiga
+    </button>
   </section>
   <div v-if="tab === 'users' && owner" class="settings-users">
     <section class="panel settings-narrow">
@@ -700,10 +695,6 @@ onMounted(() => {
             maxlength="256"
             required
         /></label>
-        <div class="banner info">
-          Cada usuário tem dados isolados e conecta a própria conta Nous no primeiro acesso. Depois,
-          pode gerenciar a conexão em Conexões → Hermes.
-        </div>
         <button class="button primary" :disabled="busy">Criar usuário</button>
       </form>
     </section>

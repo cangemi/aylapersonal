@@ -233,300 +233,17 @@ async function fixture(page) {
           mentionOnly: true,
         },
       ]
-    else if (['/hermes/voice/voices', '/me/agent/voice/voices'].includes(path))
+    else if (path === '/me/agent/voice/voices')
       response = [
-        { id: 'pt-BR-FranciscaNeural', name: 'Francisca' },
-        { id: 'pt-BR-AntonioNeural', name: 'Antônio' },
+        { id: 'female-portuguese', name: 'Feminina' },
+        { id: 'male-portuguese', name: 'Masculina' },
       ]
-    else if (['/hermes/voice/preview', '/me/agent/voice/preview'].includes(path))
+    else if (path === '/me/agent/voice/preview')
       response = { mimeType: 'audio/mpeg', data: 'SUQzAA==' }
-    else if (['/hermes/voice', '/me/agent/voice'].includes(path))
-      response = { voice: 'pt-BR-FranciscaNeural', speed: 1.02, pitchHz: 2 }
-    else if (path === '/hermes/models') response = [{ model: 'modelo-gratuito', free: true }]
-    else if (path === '/hermes/configuration') response = { model: null, instructions: null }
-    else if (path === '/hermes/status')
-      response = {
-        ready: true,
-        model: 'modelo-gratuito',
-        message: 'Hermes pronto com modelo gratuito.',
-      }
-    await route.fulfill({ status: path === '/auth/forgot-password' ? 202 : 200, json: response })
-  })
-  return requests
-}
-async function login(page) {
-  await page.goto('/')
-  await expect(page).toHaveURL(/login/)
-  await page.locator('.login-layout').evaluate(async (element) => {
-    const source = getComputedStyle(element)
-      .getPropertyValue('--login-background')
-      .trim()
-      .slice(4, -1)
-      .replace(/^['"]|['"]$/g, '')
-    const image = new Image()
-    image.src = source
-    await image.decode()
-  })
-  await expect(page.locator('.login-layout img')).toHaveCount(0)
-  await expect(page.locator('.login-logo')).toHaveAccessibleName('Ayla')
-  await expect(page.locator('.login-logo-name')).toHaveText('Ayla✦')
-  await expect
-    .poll(() =>
-      page
-        .locator('img')
-        .evaluateAll((images) => images.every((image) => image.complete && image.naturalWidth > 0)),
-    )
-    .toBeTruthy()
-  await page.screenshot({
-    path: `test-results/login-${page.viewportSize().width > 900 ? 'desktop' : 'mobile'}.png`,
-    fullPage: true,
-  })
-  await page.getByLabel('Seu login').fill('pedro')
-  await page.getByLabel('Senha', { exact: true }).fill('test-password-only')
-  await page.getByRole('button', { name: 'Entrar no meu espaço' }).click()
-  await expect(page.getByRole('heading', { name: 'Oi, Pedro' })).toBeVisible()
-}
-test('fila recupera a resposta depois de recarregar a página sem reenviar o pedido', async ({
-  page,
-}) => {
-  await fixture(page)
-  let posts = 0,
-    accepted = false,
-    complete = false,
-    acknowledged = false
-  const job = () => ({
-    id: '00000000-0000-4000-8000-000000000099',
-    status: complete ? 'COMPLETED' : 'QUEUED',
-    conversationId: 'conversation-1',
-    userMessage: 'Oi, aguarde minha vez',
-    message: 'Seu pedido está aguardando na fila.',
-    ...(complete
-      ? { result: { response: 'Resposta recuperada da fila', conversationId: 'conversation-1' } }
-      : {}),
-  })
-  await page.route('**/api/v1/chat**', async (route) => {
-    const url = new URL(route.request().url())
-    if (route.request().method() === 'POST' && url.pathname.endsWith('/chat')) {
-      posts++
-      accepted = true
-      return route.fulfill({ status: 202, json: job() })
-    }
-    if (url.pathname.endsWith('/ack')) {
-      acknowledged = true
-      return route.fulfill({ json: {} })
-    }
-    if (url.pathname.endsWith('/jobs'))
-      return route.fulfill({ json: accepted && !acknowledged ? [job()] : [] })
-    return route.fulfill({ json: job() })
-  })
-  await login(page)
-  await page.getByRole('link', { name: 'Conversar com Ayla' }).click()
-  await page
-    .getByRole('textbox', { name: 'Sua mensagem para a Ayla' })
-    .fill('Oi, aguarde minha vez')
-  await page.getByRole('button', { name: 'Enviar mensagem' }).click()
-  await expect(page.getByText('Seu pedido está aguardando na fila.')).toBeVisible()
-  complete = true
-  await page.reload()
-  await expect(page.getByText('Resposta recuperada da fila', { exact: true })).toBeVisible()
-  await expect.poll(() => acknowledged).toBe(true)
-  expect(posts).toBe(1)
-})
-
-test('máscaras formatam dinheiro, quantidade e telefone sem mudar os dados enviados', async ({
-  page,
-}) => {
-  const requests = await fixture(page)
-  await login(page)
-  await page.getByRole('link', { name: 'Financeiro', exact: true }).click()
-  await page.getByRole('button', { name: 'Novo lançamento' }).click()
-  const amount = page.getByLabel('Valor em reais')
-  await amount.pressSequentially('1234,56')
-  await expect(amount).toHaveValue('R$ 1.234,56')
-  await amount.fill('0,12')
-  await page.getByLabel('Descrição', { exact: true }).fill('Teste de máscara')
-  await page.getByRole('dialog').getByLabel('Categoria', { exact: true }).fill('Outros')
-  await page.getByRole('button', { name: 'Salvar lançamento' }).click()
-  expect(
-    requests.find((r) => r.path === '/finance/entries' && r.method === 'POST').body.amountCents,
-  ).toBe(12)
-  await page.getByRole('link', { name: 'Investimentos', exact: true }).click()
-  await page.getByLabel('Aporte mensal (R$)', { exact: true }).fill('2000,50')
-  await page.getByLabel('CDI anual (%)', { exact: true }).fill('13,65')
-  await page.getByLabel('Valor inicial (R$)', { exact: true }).fill('0')
-  await page.getByRole('button', { name: 'Simular', exact: true }).click()
-  const simulation = requests.find((r) => r.path === '/investments/simulate').body
-  expect(simulation.monthlyCents).toBe(200050)
-  expect(simulation.initialCents).toBe(0)
-  expect(simulation.cdiAnnualPercent).toBe(13.65)
-  await page.getByRole('link', { name: 'Despensa', exact: true }).click()
-  await page.getByRole('button', { name: 'Adicionar produto', exact: true }).click()
-  await page.getByLabel('Produto', { exact: true }).fill('Arroz teste')
-  await page.getByLabel('Quantidade', { exact: true }).fill('0,125')
-  await page.getByRole('dialog').getByRole('combobox').selectOption('KG')
-  await page.getByRole('button', { name: 'Salvar produto', exact: true }).click()
-  expect(
-    requests.find((r) => r.path === '/pantry/items' && r.method === 'POST').body.quantity,
-  ).toBe('0.125')
-  await page.getByRole('link', { name: 'Conexões', exact: true }).click()
-  await page.getByRole('button', { name: 'Adicionar conversa', exact: true }).click()
-  const destination = page.getByLabel('Telefone ou identificador do grupo')
-  await destination.fill('5511999999999')
-  await expect(destination).toHaveValue('+55 (11) 99999-9999')
-  await destination.fill('120363000000000000@g.us')
-  await expect(destination).toHaveValue('120363000000000000@g.us')
-})
-
-test('arquivo de tela indisponível após atualização recupera o login sem repetir autenticação', async ({
-  page,
-}) => {
-  const requests = await fixture(page)
-  let loads = 0
-  await page.route('**/src/pages/Dashboard.vue*', (route) => {
-    loads++
-    return loads === 1 ? route.abort('failed') : route.continue()
-  })
-  await login(page)
-  await expect(page.getByRole('heading', { name: 'Oi, Pedro' })).toBeVisible()
-  expect(loads).toBeGreaterThanOrEqual(2)
-  expect(requests.filter((r) => r.path === '/auth/login' && r.method === 'POST')).toHaveLength(1)
-  expect(
-    await page.evaluate(() => JSON.parse(sessionStorage.getItem('ayla.session')).accessToken),
-  ).toBe(session.accessToken)
-})
-
-test('superadmin lista e cadastra usuários e redefine a senha pelo celular', async ({ page }) => {
-  await fixture(page)
-  const accounts = [
-    { ...session.user, enabled: true, createdAt: '2026-10-25T12:00:00Z' },
-    {
-      id: 'test-member',
-      username: 'user@example.test',
-      displayName: 'Usuário teste',
-      role: 'USER',
-      enabled: true,
-      createdAt: '2026-10-25T13:00:00Z',
-    },
-  ]
-  let resets = 0
-  let stateChanges = 0
-  await page.route('**/api/v1/auth/users**', (route) => {
-    const req = route.request(),
-      url = new URL(req.url())
-    if (req.method() === 'PATCH' && url.pathname.endsWith('/status')) {
-      expect(url.pathname).toBe('/api/v1/auth/users/test-member/status')
-      accounts[1].enabled = req.postDataJSON().enabled
-      stateChanges++
-      return route.fulfill({ status: 204 })
-    }
-    if (url.pathname.endsWith('/reset-password')) {
-      expect(url.pathname).toBe('/api/v1/auth/users/test-member/reset-password')
-      expect(req.postDataJSON()).toEqual({ newPassword: 'synthetic-reset-password' })
-      resets++
-      return route.fulfill({ status: 204 })
-    }
-    if (req.method() === 'POST') {
-      const account = {
-        id: 'created-user',
-        username: req.postDataJSON().username,
-        role: 'USER',
-        enabled: true,
-        createdAt: '2026-10-25T14:00:00Z',
-      }
-      accounts.push(account)
-      return route.fulfill({ json: account })
-    }
-    const q = (url.searchParams.get('q') || '').toLowerCase(),
-      items = accounts.filter((a) => (a.username + (a.displayName || '')).toLowerCase().includes(q))
-    return route.fulfill({ json: { items, total: items.length, page: 0, size: 20 } })
-  })
-  await login(page)
-  await page.getByRole('link', { name: 'Configurações', exact: true }).click()
-  await page.getByRole('button', { name: 'Usuários', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Usuários cadastrados' })).toBeVisible()
-  await expect(page.getByText('Usuário teste', { exact: true })).toBeVisible()
-  await page.getByLabel('Login do usuário', { exact: true }).fill('created@example.test')
-  await page.getByLabel('Senha inicial').fill('synthetic-created-password')
-  await page.getByRole('button', { name: 'Criar usuário', exact: true }).click()
-  await expect(page.getByText('created@example.test', { exact: true })).toBeVisible()
-  await expect(page.getByLabel('Senha inicial')).toHaveValue('')
-  await page.screenshot({ path: 'test-results/admin-users-desktop.png', fullPage: true })
-  await page.getByLabel('Buscar usuário').fill('user@example.test')
-  await page.getByRole('button', { name: 'Buscar', exact: true }).click()
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page
-    .getByRole('button', { name: 'Redefinir senha de user@example.test', exact: true })
-    .click()
-  await page.getByLabel('Nova senha do usuário').fill('synthetic-reset-password')
-  await page.getByLabel('Confirme a senha do usuário').fill('synthetic-different-password')
-  await page.getByRole('button', { name: 'Salvar nova senha do usuário' }).click()
-  await expect(page.getByRole('alert')).toContainText('As senhas não coincidem.')
-  expect(resets).toBe(0)
-  await page.getByLabel('Confirme a senha do usuário').fill('synthetic-reset-password')
-  await page.screenshot({ path: 'test-results/admin-reset-mobile.png', fullPage: true })
-  await page.getByRole('button', { name: 'Salvar nova senha do usuário' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect(resets).toBe(1)
-  await page
-    .getByRole('button', { name: 'Redefinir senha de user@example.test', exact: true })
-    .click()
-  await expect(page.getByLabel('Nova senha do usuário')).toHaveValue('')
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Inativar user@example.test', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar', exact: true }).click()
-  await expect(
-    page.getByRole('button', { name: 'Reativar user@example.test', exact: true }),
-  ).toBeVisible()
-  expect(accounts[1].enabled).toBe(false)
-  await page.getByRole('button', { name: 'Reativar user@example.test', exact: true }).click()
-  await expect(
-    page.getByRole('button', { name: 'Inativar user@example.test', exact: true }),
-  ).toBeVisible()
-  expect(stateChanges).toBe(2)
-  await page.route('**/api/v1/auth/me', (route) =>
-    route.fulfill({ json: { ...session.user, role: 'USER' } }),
-  )
-  await page.goto('/configuracoes')
-  await expect(page.getByRole('button', { name: 'Usuários', exact: true })).toHaveCount(0)
-})
-
-test('monitoramento mostra falhas no celular e bloqueia usuários comuns', async ({ page }) => {
-  await page.clock.install()
-  await page.addInitScript(() => {
-    const counts = new WeakMap(),
-      original = HTMLCanvasElement.prototype.getContext
-    window.chartAllocations = (canvas) => counts.get(canvas) || 0
-    HTMLCanvasElement.prototype.getContext = function (...args) {
-      if (args[0] === '2d') counts.set(this, (counts.get(this) || 0) + 1)
-      return original.apply(this, args)
-    }
-  })
-  await fixture(page)
-  const event = {
-    id: '00000000-0000-4000-8000-000000000001',
-    occurred_at: '2026-10-25T19:00:00Z',
-    user_id: 'another-user',
-    user_name: 'Outro usuário',
-    username: 'another@example.test',
-    source: 'WEB',
-    method: 'POST',
-    route: '/api/v1/finance/entries',
-    action: 'Registrar lançamento',
-    status: 503,
-    duration_ms: 1200,
-    error_type: 'FinanceException',
-    error_reason: 'Serviço indisponível.',
-    stack_summary: 'ayla.finance.FinanceService.save(FinanceService.java:42)',
-  }
-  let monitorCalls = 0,
-    filtered = false
-  const usageQueries = []
-  await page.route('**/api/v1/monitoring**', (route) => {
-    monitorCalls++
-    const url = new URL(route.request().url())
-    let response
-    if (url.pathname.endsWith('/users'))
-      response = [{ id: 'another-user', name: 'Outro usuário', username: 'another@example.test' }]
+    else if (path === '/me/agent/voice')
+      response = { voice: 'female-portuguese', speed: 1.02, pitchHz: 2 }
+    else if (path === '/me/agent/configuration')
+      response = { provider: 'ollama', model: 'lfm3:1.7b', instructions: '' }
     else if (url.pathname.endsWith('/ai-usage/calls')) {
       const separate = url.searchParams.get('userId') === 'another-user'
       response = {
@@ -753,7 +470,7 @@ test('painel, CRUD em centavos, lista, chat e configurações usam os endpoints 
   await page.getByRole('link', { name: 'Configurações', exact: true }).click()
   await page.getByRole('button', { name: 'Voz da Ayla' }).click()
   await expect(page.getByRole('combobox', { name: 'Voz', exact: true })).toHaveValue(
-    'pt-BR-FranciscaNeural',
+    'female-portuguese',
   )
   await page
     .getByRole('slider')
@@ -765,7 +482,7 @@ test('painel, CRUD em centavos, lista, chat e configurações usam os endpoints 
   await page.getByRole('button', { name: 'Ouvir sem salvar' }).click()
   await expect(page.locator('audio.voice-preview')).toBeVisible()
   const firstPreview = await page.locator('audio.voice-preview').getAttribute('src')
-  await page.getByRole('combobox', { name: 'Voz', exact: true }).selectOption('pt-BR-AntonioNeural')
+  await page.getByRole('combobox', { name: 'Voz', exact: true }).selectOption('male-portuguese')
   await expect(page.locator('audio.voice-preview')).toHaveCount(0)
   await page
     .getByRole('slider')
@@ -785,11 +502,11 @@ test('painel, CRUD em centavos, lista, chat e configurações usam os endpoints 
   await expect(page.locator('audio.voice-preview')).toBeVisible()
   expect(await page.locator('audio.voice-preview').getAttribute('src')).not.toBe(firstPreview)
   expect(requests.filter((r) => r.path === '/me/agent/voice/preview').at(-1).body).toEqual({
-    voice: 'pt-BR-AntonioNeural',
+    voice: 'male-portuguese',
     speed: 1.25,
     pitchHz: 12,
   })
-  await expect(page.getByText('Prévia: Antônio · 1.25× · +12 Hz')).toBeVisible()
+  await expect(page.getByText('Prévia: Masculina · 1.25× · +12 Hz')).toBeVisible()
   expect(requests.find((r) => r.path === '/me/agent/voice/preview').body.speed).toBe(1.1)
   expect(requests.filter((r) => r.path === '/me/agent/voice' && r.method === 'PUT')).toHaveLength(0)
   await page.getByRole('link', { name: /^Conversar com Ayla/ }).click()

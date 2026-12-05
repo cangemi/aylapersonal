@@ -1,4 +1,6 @@
-# Testes da integração Hermes
+# Validações históricas da integração anterior
+
+> Registro histórico. Os exemplos com o serviço antigo descrevem a pilha anterior e não se aplicam ao Compose atual.
 
 Fundo do login (25/10/2026): build e três testes Playwright passaram com `BackLogin.png` importado pelo Vite. A verificação aguarda a decodificação do fundo e confirma ausência das imagens antigas dentro do login. Capturas desktop/celular foram inspecionadas; os cartões são elementos HTML sobre a cena e o login, recuperação e cadastro continuam com os mesmos endpoints. Nenhuma alteração de dados pessoais durante a validação.
 

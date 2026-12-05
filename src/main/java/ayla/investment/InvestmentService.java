@@ -42,7 +42,7 @@ public class InvestmentService {
 
     @Transactional
     public Settings saveSettings(String user, BigDecimal percent) {
-        users.ensureUser(user, user.equals(identity.ownerId()) ? "default" : null);
+        users.ensureUser(user);
         jdbc.update("insert into investment_settings(user_id,cdi_percent) values (?,?) on conflict (user_id) do update set cdi_percent=excluded.cdi_percent, updated_at=now()",
                 user, percent);
         return new Settings(percent(user));
@@ -60,7 +60,7 @@ public class InvestmentService {
         LocalDate today = LocalDate.now(FinanceService.ZONE), date = input.date() == null ? today : input.date();
         if (date.isAfter(today)) throw new FinanceException(400, "A data do saldo não pode ser futura.");
         long invested = input.investedCents() == null ? input.balanceCents() : input.investedCents();
-        users.ensureUser(user, user.equals(identity.ownerId()) ? "default" : null);
+        users.ensureUser(user);
         Long monthYield = input.monthYieldCents();
         jdbc.update("insert into investment_settings(user_id,baseline_date,baseline_balance_cents,baseline_invested_cents,baseline_month_yield_cents) values (?,?,?,?,?)"
                 + " on conflict (user_id) do update set baseline_date=excluded.baseline_date, baseline_balance_cents=excluded.baseline_balance_cents,"

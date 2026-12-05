@@ -18,22 +18,28 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Defina RABBITMQ_PASSWORD}
-      HERMES_API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Defina HERMES_API_SERVER_KEY}
-      HERMES_DASHBOARD_USERNAME: ${HERMES_DASHBOARD_USERNAME:-ayla}
-      HERMES_DASHBOARD_PASSWORD: ${HERMES_DASHBOARD_PASSWORD:?Defina HERMES_DASHBOARD_PASSWORD}
-      HERMES_TIMEOUT_SECONDS: ${HERMES_TIMEOUT_SECONDS:-180}
-      HERMES_INFERENCE_TIMEOUT_SECONDS: ${HERMES_INFERENCE_TIMEOUT_SECONDS:-600}
-      AYLA_FINANCE_BRIDGE_KEY: ${AYLA_FINANCE_BRIDGE_KEY:?Defina AYLA_FINANCE_BRIDGE_KEY}
+
+
+
+
+
+
       AYLA_WHATSAPP_API_KEY: ${AYLA_WHATSAPP_API_KEY:?Defina AYLA_WHATSAPP_API_KEY}
       AYLA_CHAT_OWNER_ID: ${AYLA_CHAT_OWNER_ID:-local-owner}
       AYLA_AUTH_SETUP_KEY: ${AYLA_AUTH_SETUP_KEY:-}
       AYLA_FRONTEND_ORIGINS: ${AYLA_FRONTEND_ORIGINS:-https://aylapersonal.duckdns.org}
       AYLA_WEB_BASE_URL: ${AYLA_WEB_BASE_URL:-https://aylapersonal.duckdns.org}
       AYLA_VOICE_PRONUNCIATIONS: ${AYLA_VOICE_PRONUNCIATIONS:-}
-      AYLA_LOCAL_MODEL_ENABLED: ${AYLA_LOCAL_MODEL_ENABLED:-true}
+
       AYLA_LOCAL_MODEL_BASE_URL: ${AYLA_LOCAL_MODEL_BASE_URL:-http://ollama:11434}
-      AYLA_LOCAL_MODEL_MODEL: ${AYLA_LOCAL_MODEL_MODEL:-qwen3:4b}
-      AYLA_LOCAL_MODEL_TIMEOUT_SECONDS: ${AYLA_LOCAL_MODEL_TIMEOUT_SECONDS:-30}
+      AYLA_LOCAL_MODEL_MODEL: ${AYLA_LOCAL_MODEL_MODEL:-lfm3:1.7b}
+      AYLA_LOCAL_TOOL_MODEL: ${AYLA_LOCAL_TOOL_MODEL:-lfm3:1.7b}
+      AYLA_LOCAL_TOOL_CONTEXT_SIZE: ${AYLA_LOCAL_TOOL_CONTEXT_SIZE:-8192}
+      AYLA_LOCAL_MODEL_TIMEOUT_SECONDS: ${AYLA_LOCAL_MODEL_TIMEOUT_SECONDS:-60}
+      AYLA_OPENAI_ENCRYPTION_KEY: ${AYLA_OPENAI_ENCRYPTION_KEY:-}
+      AYLA_LOCAL_MODEL_CONTEXT_SIZE: ${AYLA_LOCAL_MODEL_CONTEXT_SIZE:-32768}
+      AYLA_LOCAL_VISION_MODEL: ${AYLA_LOCAL_VISION_MODEL-lfm3-vl:2b}
+      AYLA_LOCAL_AUDIO_BASE_URL: http://local-audio:8091
       AYLA_MEMORY_CONTEXT_MAX_CHARS: ${AYLA_MEMORY_CONTEXT_MAX_CHARS:-4000}
       AYLA_GOOGLE_CLIENT_ID: ${AYLA_GOOGLE_CLIENT_ID:-}
       AYLA_GOOGLE_CLIENT_SECRET: ${AYLA_GOOGLE_CLIENT_SECRET:-}
@@ -44,8 +50,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ayla
       SPRING_DATA_REDIS_HOST: redis
       SPRING_RABBITMQ_HOST: rabbitmq
-      HERMES_BASE_URL: http://hermes:8642
-      HERMES_DASHBOARD_URL: http://hermes:9119
+
+
       WHATSAPP_BASE_URL: http://whatsapp:4000
       DB_POOL_SIZE: ${DB_POOL_SIZE:-12}
       MAX_CONCURRENT_CHATS: ${MAX_CONCURRENT_CHATS:-3}
@@ -180,20 +186,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  hermes:
-    environment:
-      AYLA_JAVA_BASE_URL: http://api-gateway:8080
-
-    deploy:
-      resources:
-        limits:
-          memory: 3G
-
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
 
   whatsapp:
     image: cangemi/ayla-whatsapp:${AYLA_IMAGE_TAG:-latest}
@@ -267,17 +259,8 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Modelo pequeno local: papo comum responde aqui antes da fila; ferramentas seguem no Hermes.
+  # Inferência local de texto e imagem.
   ollama:
-    image: ollama/ollama:latest
-    restart: unless-stopped
-    environment:
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-    volumes:
-      - ollama_models:/root/.ollama
-    expose:
-      - "11434"
     deploy:
       resources:
         limits:
@@ -292,4 +275,3 @@ services:
 volumes:
   ayla_letsencrypt:
   ayla_acme_webroot:
-  ollama_models:

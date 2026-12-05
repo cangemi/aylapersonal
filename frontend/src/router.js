@@ -86,7 +86,7 @@ const routes = [
     component: () => import('./pages/Connections.vue'),
     meta: {
       title: 'Conexões',
-      subtitle: 'WhatsApp e Hermes, conectados ao seu espaço.',
+      subtitle: 'Integração com o WhatsApp.',
     },
   },
   {

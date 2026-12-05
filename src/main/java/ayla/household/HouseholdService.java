@@ -96,25 +96,57 @@ public class HouseholdService {
             return pantry(user,id);
         });
     }
-    /** Safety net for a product price sent to the financial tool by mistake. */
+    /** Applies the shopping-list exception before recording a financial expense. */
     public ShoppingItem routeShoppingPrice(String user,String description,long cents,UUID turn) {
+        return saveActiveShoppingPrice(user,description,cents,turn,false);
+    }
+
+    ShoppingItem priceActiveShopping(String user,String name,long cents,UUID turn) {
+        return saveActiveShoppingPrice(user,name,cents,turn,true);
+    }
+
+    private ShoppingItem saveActiveShoppingPrice(String user,String description,long cents,UUID turn,boolean namedItem) {
         users.lockUser(user).orElseThrow();
         if(Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from shopping_checkouts where user_id=? and agent_turn_id=?)",Boolean.class,user,turn)))return null;
         String product=normalize(description).replaceAll("^(?:compra|gasto|despesa|pagamento)(?: de| com| do| da)?\\s+", "");
-        var matches=jdbc.query("select * from shopping_items where user_id=? and status in ('PENDING','IN_CART') and name_key=?",SHOPPING,user,product);
-        if(matches.isEmpty()) {
-            matches=jdbc.query("select * from shopping_items where user_id=? and status in ('PENDING','IN_CART')",SHOPPING,user).stream()
-                .filter(item->(" "+normalize(item.name())+" ").contains(" "+product+" ") || (" "+product+" ").contains(" "+normalize(item.name())+" ")).toList();
-        }
-        if(matches.size()>1)throw error(409,"Há mais de um produto correspondente na lista ativa. Pergunte qual produto antes de salvar o preço; não registre gasto avulso.");
-        if(matches.isEmpty())return null;
-        var item=matches.getFirst();
+        var item=activeShoppingMatch(user,product,namedItem);
+        if(item==null)return null;
         String key="agent:"+turn+":shopping-price:"+item.id()+":"+cents;
         var receipt=jdbc.queryForList("select result_json from household_receipts where user_id=? and request_key=?",String.class,user,key);
         if(!receipt.isEmpty())return json.readValue(receipt.getFirst(),ShoppingItem.class);
-        return saveShopping(user,item.id(),new ItemInput(null,null,null,null,null,null,null,item.version(),false,null,cents,true,false),key);
+        return saveShopping(user,item.id(),new ItemInput(null,null,null,null,null,null,null,item.version(),false,null,cents,true,false),key,false);
     }
+    private ShoppingItem activeShoppingMatch(String user,String product,boolean namedItem) {
+        var matches=jdbc.query("select * from shopping_items where user_id=? and status in ('PENDING','IN_CART') and name_key=?",SHOPPING,user,product);
+        if(matches.isEmpty()) {
+            matches=jdbc.query("select * from shopping_items where user_id=? and status in ('PENDING','IN_CART')",SHOPPING,user).stream()
+                .filter(item->{
+                    String savedName=" "+normalize(item.name())+" ";
+                    String requestedName=" "+product+" ";
+                    return savedName.contains(requestedName) || namedItem && requestedName.contains(savedName);
+                }).toList();
+        }
+        if(matches.size()>1)throw error(409,"Há mais de um produto correspondente na lista ativa. Qual você quer atualizar?");
+        return matches.isEmpty()?null:matches.getFirst();
+    }
+
+    @Transactional
+    public ShoppingItem updateActiveShopping(String user,String name,ItemInput changes,String key) {
+        users.lockUser(user).orElseThrow();
+        var saved=jdbc.queryForList("select result_json from household_receipts where user_id=? and request_key=?",String.class,user,key);
+        if(!saved.isEmpty())return json.readValue(saved.getFirst(),ShoppingItem.class);
+        var item=activeShoppingMatch(user,normalize(name),true);
+        if(item==null)throw error(404,"Não encontrei esse produto na lista ativa.");
+        var input=new ItemInput(changes.name(),changes.quantity(),changes.unit(),null,null,changes.category(),
+                changes.notes(),item.version(),false,changes.unitPriceCents(),changes.totalPriceCents(),changes.inCart(),changes.clearPrice());
+        return saveShopping(user,item.id(),input,key,false);
+    }
+
     public ShoppingItem saveShopping(String user,UUID id,ItemInput input,String key) {
+        return saveShopping(user,id,input,key,true);
+    }
+
+    private ShoppingItem saveShopping(String user,UUID id,ItemInput input,String key,boolean inferQuantity) {
         return once(user,key,List.of("shopping_save",id==null?"new":id,input),ShoppingItem.class,()->{
             if(input.minimumQuantity()!=null || input.expiresOn()!=null || Boolean.TRUE.equals(input.clearExpiry()))
                 throw error(400,"Estoque mínimo e validade pertencem à despensa, não à lista de compras.");
@@ -122,9 +154,10 @@ public class HouseholdService {
             if(old!=null) {version(old.version(),input.version());if(old.status()==Status.PURCHASED||old.status()==Status.ARCHIVED) throw error(409,"Essa compra já foi concluída. Adicione um novo item para comprar novamente.");}
             String name=name(input.name()==null&&old!=null?old.name():input.name());
             BigDecimal qty=input.quantity()==null&&old!=null?old.quantity():input.quantity();
-            Unit unit=input.unit()==null?(old!=null?old.unit():qty==null?null:Unit.UN):input.unit();
+            Unit unit=input.unit();
+            if(unit==null) unit=old!=null&&old.unit()!=null?old.unit():qty==null?null:Unit.UN;
             if(old!=null && input.quantity()==null && qty!=null && unit!=old.unit()) qty=convert(qty,old.unit(),unit);
-            if(qty==null&&(unit==null||unit==Unit.UN)&&(input.unitPriceCents()!=null||input.totalPriceCents()!=null)){qty=BigDecimal.ONE;unit=Unit.UN;}
+            if(qty==null&&(unit==null||unit==Unit.UN)&&(input.unitPriceCents()!=null||inferQuantity&&input.totalPriceCents()!=null)){qty=BigDecimal.ONE;unit=Unit.UN;}
             if(qty!=null) qty=quantity(qty,true);
             if((qty==null)!=(unit==null)) throw error(400,"Informe quantidade e unidade juntas, ou deixe as duas sem informar.");
             String category=text(input.category(),old==null?"":old.category(),80),notes=text(input.notes(),old==null?"":old.notes(),500);
@@ -151,6 +184,14 @@ public class HouseholdService {
             jdbc.update("update shopping_items set unit_price_cents=?,total_price_cents=?,status=? where user_id=? and id=?",unitPrice,totalPrice,status.name(),user,target);
             return shopping(user,target);
         });
+    }
+    public record EnsuredShopping(ShoppingItem item,boolean added) {}
+    @Transactional
+    public EnsuredShopping ensureShopping(String user,ItemInput input,String key) {
+        users.lockUser(user).orElseThrow();
+        var existing=pendingByName(user,name(input.name()));
+        if(existing!=null)return new EnsuredShopping(existing,false);
+        return new EnsuredShopping(saveShopping(user,null,input,key),true);
     }
     private static long price(long cents){if(cents<0||cents>ayla.finance.FinanceService.MAX_CENTS)throw error(400,"Preço fora do limite permitido.");return cents;}
     private static long price(BigDecimal cents){try{return price(cents.setScale(0,RoundingMode.HALF_UP).longValueExact());}catch(ArithmeticException invalid){throw error(400,"O total desse produto ultrapassa o limite permitido.");}}
@@ -218,7 +259,7 @@ public class HouseholdService {
                 if(existing==null) stock=savePantry(user,null,new ItemInput(old.name(),qty,unit,null,input.expiresOn(),old.category(),old.notes(),null,false),null);
                 else stock=adjust(user,existing.id(),new Adjust(existing.version(),Adjustment.ADD,qty,unit,input.expiresOn()),null);
             }
-            jdbc.update("update shopping_items set quantity=?,unit=?,total_price_cents=?,status='PURCHASED',stock_applied=?,purchased_at=now(),version=version+1,updated_at=now() where user_id=? and id=?",qty,unit==null?null:unit.name(),old.unitPriceCents()==null?old.totalPriceCents():price(BigDecimal.valueOf(old.unitPriceCents()).multiply(qty)),apply,user,id);
+            jdbc.update("update shopping_items set quantity=?,unit=?,total_price_cents=?,status='PURCHASED',stock_applied=?,purchased_at=now(),version=version+1,updated_at=now() where user_id=? and id=?",qty,unit==null?null:unit.name(),old.unitPriceCents()==null?old.totalPriceCents():Long.valueOf(price(BigDecimal.valueOf(old.unitPriceCents()).multiply(qty))),apply,user,id);
             return new PurchaseResult(shopping(user,id),stock);
         });
     }
@@ -249,7 +290,7 @@ public class HouseholdService {
     private PantryItem pantryByName(String user,String name) {return jdbc.query("select * from pantry_items where user_id=? and name_key=?",PANTRY,user,normalize(name)).stream().findFirst().orElse(null);}
     private ShoppingItem pendingByName(String user,String name) {return jdbc.query("select * from shopping_items where user_id=? and name_key=? and status in ('PENDING','IN_CART')",SHOPPING,user,normalize(name)).stream().findFirst().orElse(null);}
     private <T> T once(String user,String key,Object input,Class<T> type,Supplier<T> mutation) {
-        users.ensureUser(user,user.equals(identity.ownerId())?"default":null);users.lockUser(user).orElseThrow();
+        users.ensureUser(user);users.lockUser(user).orElseThrow();
         if(key!=null && !key.matches("[A-Za-z0-9_.:-]{1,200}")) throw error(400,"Idempotency-Key inválida.");
         String fingerprint=hash(json.writeValueAsString(input));
         if(key!=null) {

@@ -1,7 +1,7 @@
 package ayla.chat.dto;
 
 import java.util.*;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 public record ChatAudio(@Schema(example="audio/ogg") String mimeType,
@@ -30,6 +30,6 @@ public record ChatAudio(@Schema(example="audio/ogg") String mimeType,
         for(int i=0;i<text.length();i++) if(bytes[offset+i]!=(byte)text.charAt(i)) return false;
         return true;
     }
-    private static HermesException invalid() { return new HermesException(400,"Envie até três áudios compatíveis, de até 6 MB cada e 12 MB no total."); }
+    private static LocalModelException invalid() { return new LocalModelException(400,"Envie até três áudios compatíveis, de até 6 MB cada e 12 MB no total."); }
     @Override public String toString() {return "ChatAudio[mimeType="+mimeType+", data=[omitido]]";}
 }

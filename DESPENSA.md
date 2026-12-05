@@ -76,9 +76,11 @@ Exemplos de pedidos:
 
 A Ayla deve interpretar total versus entrada versus consumo, consultar IDs/versões atuais e perguntar somente o essencial. Quantidade é opcional na lista; estoque precisa de quantidade/unidade claras. “Comprei”, no contexto de estoque e sem valor monetário, não deve gerar perguntas de preço/moeda. A interpretação continua sendo feita pelo modelo; os testes validam os contratos e efeitos no banco, sem garantir cada decisão linguística de uma conversa real.
 
+Não existe mais conversa de compra determinística fora do modelo: “coloca X na lista” e “leite 10,00” chegam ao LFM3, que chama `household_apply` ou `finance_record`. Preço de item que já está na lista ativa atualiza somente o carrinho (`routeShoppingPrice` no Java garante isso); a despesa correspondente é criada apenas no checkout, que repõe estoque e abre uma nova lista.
+
 ## CORS
 
-O frontend pode usar `http://localhost:3000` ou `http://localhost:5173` por padrão. Para outro endereço, configure `AYLA_FRONTEND_ORIGINS=https://meu-front.example,http://localhost:5173` e reinicie a API. A configuração aplica-se a `/api/v1/**`, com cabeçalhos `Content-Type`, `Authorization` e `Idempotency-Key`; as rotas internas do Hermes não são liberadas por CORS.
+O frontend pode usar `http://localhost:3000` ou `http://localhost:5173` por padrão. Para outro endereço, configure `AYLA_FRONTEND_ORIGINS=https://meu-front.example,http://localhost:5173` e reinicie a API. A configuração aplica-se a `/api/v1/**`, com cabeçalhos `Content-Type`, `Authorization` e `Idempotency-Key`. As ferramentas de chat são executadas dentro do Java.
 
 ## Preços, carrinho e pagamento (V38)
 
@@ -129,7 +131,7 @@ A integração financeira também possui uma proteção no Java: finance_record 
 
 ## Lista em texto e frontend (V41)
 
-O fluxo de enquete foi retirado: sem ferramenta Hermes, endpoint de criação ou ouvintes de votos no Node. V40 permanece imutável no histórico Flyway; V41 inativa pedidos, mensagens e eventos antigos. As tabelas antigas ficam somente como registros históricos, sem processamento.
+O fluxo de enquete foi retirado: sem ferramenta de chat, endpoint de criação ou ouvintes de votos no Node. V40 permanece imutável no histórico Flyway; V41 inativa pedidos, mensagens e eventos antigos. As tabelas antigas ficam somente como registros históricos, sem processamento.
 
 Ao solicitar a lista, household_list retorna dados atuais e frontendUrl. A Ayla apresenta itens/preços/carrinho em texto e envia o link /compras em linha própria. Isso vale também para pedidos em conversas secundárias; abrir o frontend continua exigindo login. O endereço usa AYLA_WEB_BASE_URL ou detecção LAN existente.
 

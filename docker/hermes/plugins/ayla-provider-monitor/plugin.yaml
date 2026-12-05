@@ -1,3 +1,0 @@
-name: ayla-provider-monitor
-version: 1.0.0
-description: Observação de disponibilidade e cotas oficiais da Nous, sem alterar retries ou ferramentas do agente.

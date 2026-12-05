@@ -41,8 +41,13 @@ public class WhatsappGateway {
             if (body!=null) request.body(body);
             return request.retrieve().body(new ParameterizedTypeReference<Object>() {});
         } catch(RestClientResponseException e) {
-            if(path.equals("/personal-chat")) {
+            if(path.equals("/personal-chat") || path.equals("/personal-chat/test")) {
                 int code=e.getStatusCode().value();
+                if(path.endsWith("/test")) {
+                    if(code==404) throw new WhatsappException(404,"O grupo Ayla-teste está disponível no ambiente local.");
+                    if(code==409) throw new WhatsappException(409,"Confira a conexão do WhatsApp para preparar o Ayla-teste.");
+                    throw new WhatsappException(503,"Não consegui preparar o Ayla-teste. Atualize a conexão e tente de novo.");
+                }
                 throw new WhatsappException(code==409?409:503,code==409
                         ?"Conclua as conexões do WhatsApp para preparar sua conversa com a Ayla. No modo exclusivo, conecte os dois números."
                         :"Não foi possível preparar a conversa. Confira as conexões e se a conversa Ayla já apareceu no WhatsApp antes de tentar novamente.");

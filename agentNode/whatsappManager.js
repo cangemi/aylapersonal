@@ -20,7 +20,7 @@ function defaultClient(config, store) {
     const DatabaseAuth = databaseAuth(RemoteAuth);
     class LiveClient extends Client {
         async inject() {return injectAfterNavigation(() => super.inject(), () => this.pupPage && !this.pupPage.isClosed());}
-        async findPersonalGroup() {return this.pupPage.evaluate(findPersonalGroupInPage);}
+        async findPersonalGroup(name) {return this.pupPage.evaluate(findPersonalGroupInPage,name);}
         async personalGroupStatus(chatId) {
             return this.pupPage.evaluate(personalGroupStateInPage,chatId);
         }
@@ -107,7 +107,9 @@ class WhatsappManager {
             configurationError: sameNumber ? 'Conecte dois números diferentes: o seu e o número exclusivo da Ayla.' : null,
             desiredConnected: saved.desired_connected, number: saved.connected_number, name: saved.connected_name,
             sessionSaved: Boolean(saved.session_saved_at), sessionSavedAt: saved.session_saved_at || null,
-            lastError: saved.last_error || null, updatedAt: saved.updated_at, personalChatId: saved.personal_group_chat_id || null };
+            lastError: saved.last_error || null, updatedAt: saved.updated_at, personalChatId: saved.personal_group_chat_id || null,
+            localTestGroup: this.config.localTestGroup === true,
+            personalTestChatId: this.config.localTestGroup ? saved.personal_test_group_chat_id || null : null };
     }
     async assistantManager() {
         if (!this.getAssistant) throw Object.assign(new Error('Conexão exclusiva indisponível.'), {status:503});
@@ -167,54 +169,61 @@ class WhatsappManager {
     }
     getQR() { return { state: this.phase, qr: this.qr?.raw || null, qrImageDataUrl: this.qr?.image || null,
         qrAscii: this.qr?.ascii || null, generatedAt: this.qr?.generatedAt || null }; }
-    async createPersonalChat() {
+    async createPersonalChat(localTest=false) {
         return this.control(async () => {
+            if (localTest && !this.config.localTestGroup)
+                throw Object.assign(new Error('Grupo de teste indisponível.'), {status:404});
             if(this.phase!=='ready' || !this.client)
                 throw Object.assign(new Error('Conecte seu WhatsApp antes de criar a conversa.'),{status:409});
+            if (localTest && !this.integrationActive())
+                throw Object.assign(new Error('Conclua a conexão do WhatsApp antes de criar o Ayla-teste.'), {status:409});
             const saved=await this.repository.instance();
-            if (this.connectionMode === 'dedicated') {
+            if (this.connectionMode === 'dedicated' && !localTest) {
                 if (!this.integrationActive()) throw Object.assign(new Error('Conecte seu WhatsApp e o número exclusivo da Ayla.'), {status:409});
                 const number = this.assistant.client.info.wid.user;
                 const chat = await this.repository.authorize({chatId:`${number}@c.us`,phone:number,name:'Ayla',enabled:true,mentionOnly:false},'personal-chat');
                 return {chat,created:false,mode:'dedicated',url:`https://wa.me/${number}`};
             }
-            let chatId=saved.personal_group_chat_id || this.personalGroupId;
+            const name=localTest?'Ayla-teste':'Ayla';
+            const slot=localTest?'personal_test_group_chat_id':'personal_group_chat_id';
+            const cache=localTest?'personalTestGroupId':'personalGroupId';
+            let chatId=saved[slot] || this[cache];
             let created=false;
             if(chatId) {
                 const groupState=await this.client.personalGroupStatus(chatId);
                 if(['terminated_local','terminated','not_member'].includes(groupState)) {
                     const previous=await this.repository.find(chatId,null);
                     if(previous) await this.repository.update(previous.id,{enabled:false,mentionOnly:true});
-                    await this.repository.savePersonalGroup(null);
-                    this.personalGroupId=null;chatId=null;
+                    await this.repository.savePersonalGroup(null,localTest);
+                    this[cache]=null;chatId=null;
                     this.log.log('[whatsapp] grupo pessoal encerrado ou sem participação; preparando substituto.');
                 } else if(groupState!=='success') {
                     throw Object.assign(new Error('Não foi possível verificar o grupo pessoal agora.'),{status:503});
                 }
             }
-            if(!chatId) chatId=await this.client.findPersonalGroup();
+            if(!chatId) chatId=await this.client.findPersonalGroup(name);
             if(!chatId) {
                 // Empty participant list: only the connected account creates/joins this group.
                 // Never invite another number or send invitation messages.
                 let result;
-                try {result=await this.client.createGroup('Ayla',[],{autoSendInviteV4:false});}
+                try {result=await this.client.createGroup(name,[],{autoSendInviteV4:false});}
                 catch(error) {
                     this.log.error('[whatsapp] criação do grupo pessoal falhou:',{stage:'carregar/criar grupo',type:error.name||'Error',detail:String(error.message||'').replace(/\d{8,}/g,'[id]').slice(0,300)});
-                    const recovered=await this.client.findPersonalGroup();
+                    const recovered=await this.client.findPersonalGroup(name);
                     if(!recovered)throw error;
                     result={gid:recovered};
                 }
                 chatId=wid(result?.gid);
                 if(!/^\d+(?:-\d+)?@g\.us$/.test(chatId||'')) {
                     this.log.error('[whatsapp] criação do grupo pessoal não confirmada:',{stage:'validar grupo',resultType:typeof result,libraryError:typeof result==='string'&&result.startsWith('CreateGroupError')});
-                    throw Object.assign(new Error('Não foi possível confirmar a criação. Confira se o grupo Ayla apareceu no WhatsApp antes de tentar novamente.'),{status:503});
+                    throw Object.assign(new Error(`Não foi possível confirmar a criação. Confira se o grupo ${name} apareceu no WhatsApp antes de tentar novamente.`),{status:503});
                 }
-                this.personalGroupId=chatId;
+                this[cache]=chatId;
                 created=true;
             }
             // Save the destination first. If authorization fails, retry reuses the same group.
-            await this.repository.savePersonalGroup(chatId);
-            const chat=await this.repository.authorize({chatId,name:'Ayla',enabled:true,mentionOnly:false},'personal-chat');
+            await this.repository.savePersonalGroup(chatId,localTest);
+            const chat=await this.repository.authorize({chatId,name,enabled:true,mentionOnly:false},'personal-chat',localTest);
             let pictureUpdated=false;
             try {pictureUpdated=await this.client.setPersonalGroupPicture(chatId)===true;}
             catch(error) {this.log.error('[whatsapp] foto do grupo pessoal não atualizada:',{stage:'foto do grupo',type:error.name||'Error',detail:String(error.message||'').replace(/\d{8,}/g,'[id]').slice(0,300)});}
@@ -633,7 +642,8 @@ class WhatsappManager {
             }
     }
     async conversationContact(conversationId) {
-        const rows=await this.repository.pool.query('select * from whatsapp_chats where instance_id=$1 and conversation_id=$2',[this.config.instanceId,conversationId]);
+        const rows=await this.repository.pool.query('select * from whatsapp_chats where instance_id=$1 and conversation_id=$2 and ($3 or not local_test)',
+            [this.config.instanceId,conversationId,this.config.localTestGroup === true]);
         if(rows.rows.length!==1)throw Object.assign(new Error('Conversa não encontrada'),{status:404});
         return rows.rows[0];
     }
@@ -668,8 +678,14 @@ class WhatsappManager {
             await this.repository.pool.query('update whatsapp_chats set enabled=false,updated_at=now() where id=$1 and instance_id=$2',[contact.id,this.config.instanceId]);
             const saved=await this.repository.instance();
             if(saved.personal_group_chat_id===contact.chat_id){await this.repository.savePersonalGroup(null);this.personalGroupId=null;}
+            if(saved.personal_test_group_chat_id===contact.chat_id){await this.repository.savePersonalGroup(null,true);this.personalTestGroupId=null;}
             return {deleted:true};
         });
+    }
+    async notificationChats() {
+        const primary=(await this.repository.list()).filter(chat=>chat.enabled && !chat.mentionOnly);
+        const regular=primary.filter(chat=>!chat.localTest);
+        return regular.length ? regular : primary;
     }
     async sendCalendarReminder(id) {
         const client=this.client;
@@ -683,7 +699,7 @@ class WhatsappManager {
         const reminder=result.rows[0];
         if(!reminder)return {status:'SKIPPED'};
         if(reminder.whatsapp_status!=='PENDING')return {status:reminder.whatsapp_status};
-        let chats=(await this.repository.list()).filter(chat=>chat.enabled && !chat.mentionOnly);
+        let chats=await this.notificationChats();
         if(!chats.length){const created=await this.createPersonalChat(); if(created?.chat)chats=[created.chat];}
         if(!chats.length)throw Object.assign(new Error('Conversa principal indisponível'),{status:409});
         if(this.client!==client || this.phase!=='ready' || this.stopping)return {status:'FRONT_ONLY'};
@@ -715,7 +731,7 @@ class WhatsappManager {
         const notification=result.rows[0];
         if(!notification)return {status:'SKIPPED'};
         if(notification.whatsapp_status!=='PENDING' && notification.whatsapp_status!=='SENDING')return {status:notification.whatsapp_status};
-        let chats=(await this.repository.list()).filter(chat=>chat.enabled && !chat.mentionOnly);
+        let chats=await this.notificationChats();
         if(!chats.length){const created=await this.createPersonalChat(); if(created?.chat)chats=[created.chat];}
         if(!chats.length)throw Object.assign(new Error('Conversa principal indisponível'),{status:409});
         if(this.client!==client || this.phase!=='ready' || this.stopping)return {status:'FRONT_ONLY'};

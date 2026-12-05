@@ -13,7 +13,7 @@ class AgentActionReceiptDatabaseTest {
     @Container static final PostgreSQLContainer<?> database=new PostgreSQLContainer<>("postgres:17-alpine");
     @Test void receiptIsPersistedOnlyForTheOwnedSessionAndCurrentTurn() throws Exception {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource(database.getJdbcUrl(),database.getUsername(),database.getPassword()));
-        jdbc.execute("create table chat_conversations(id uuid primary key,user_id text,hermes_session_id text)");
+        jdbc.execute("create table chat_conversations(id uuid primary key,user_id text,session_id text)");
         jdbc.execute("create table finance_agent_turns(id uuid primary key,conversation_id uuid,user_id text,sequence bigint)");
         try(var stream=getClass().getResourceAsStream("/db/migration/V59__agent_action_receipts.sql")){
             jdbc.execute(new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));

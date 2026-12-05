@@ -42,18 +42,19 @@ onBeforeUnmount(() => {
   disposed = true
   clearInterval(timer)
 })
-async function createPersonalChat() {
+async function createPersonalChat(localTest = false) {
   busy.value = true
   try {
-    const result = await api('/me/whatsapp/personal-chat', { method: 'POST' })
+    const result = await api('/me/whatsapp/personal-chat' + (localTest ? '/test' : ''), { method: 'POST' })
     if (result.mode === 'dedicated') {
       window.location.assign(result.url)
       return
     }
+    const group = localTest ? 'Ayla-teste' : 'Ayla'
     toast(
       result.created
-        ? 'Grupo Ayla criado! Abra seu WhatsApp para conversar.'
-        : 'Sua conversa Ayla está pronta. Abra o grupo no WhatsApp.',
+        ? `Grupo ${group} criado! Abra seu WhatsApp para conversar.`
+        : `Sua conversa ${group} está pronta. Abra o grupo no WhatsApp.`,
     )
     if (result.pictureUpdated === false)
       toast(
@@ -153,7 +154,7 @@ async function remove(chat) {
         class="button primary"
         :disabled="busy || !ready"
         :title="dedicated ? 'Abre o WhatsApp fora da Ayla' : undefined"
-        @click="createPersonalChat"
+        @click="createPersonalChat()"
       >
         <Icon name="plus" :size="17" />{{
           busy
@@ -165,12 +166,23 @@ async function remove(chat) {
         <Icon v-if="dedicated" name="external" :size="17" />
         <span v-if="dedicated" class="sr-only"> (abre o WhatsApp fora da Ayla)</span>
       </button>
+      <button
+        v-if="status?.localTestGroup"
+        class="button secondary"
+        :disabled="busy || !ready"
+        @click="createPersonalChat(true)"
+      >
+        {{ status.personalTestChatId ? 'Continuar no Ayla-teste' : 'Criar Ayla-teste' }}
+      </button>
     </div>
     <p v-if="!dedicated && status?.personalChatId" class="footnote">
       Pronto! Abra seu WhatsApp e procure o grupo Ayla. Você já pode falar por lá.
     </p>
     <p v-else-if="!ready" class="footnote">
       Conclua as conexões acima para conversar pelo WhatsApp.
+    </p>
+    <p v-if="status?.localTestGroup" class="footnote">
+      O Ayla-teste é a principal do ambiente local e pode ficar ativa junto com a principal do dia a dia.
     </p>
   </section>
   <div class="tip-strip">
@@ -206,7 +218,7 @@ async function remove(chat) {
               ><small class="block muted">{{ chat.phone || chat.chatId }}</small>
             </td>
             <td data-label="Modo">
-              {{ chat.mentionOnly ? 'Chamada pontual · Ayla0101' : 'Conversa principal' }}
+              {{ chat.mentionOnly ? 'Chamada pontual · Ayla0101' : chat.localTest ? 'Principal de teste' : 'Conversa principal' }}
             </td>
             <td data-label="Estado">
               <span :class="['tag', chat.enabled ? 'green' : '']">{{
@@ -245,7 +257,7 @@ async function remove(chat) {
           required
           maxlength="120"
           placeholder="Ex.: Minha conversa" /></label
-      ><label
+      ><label v-if="!form.localTest"
         >Telefone ou identificador do grupo<MaskedInput
           kind="destination"
           v-model="form.destination"
@@ -259,8 +271,9 @@ async function remove(chat) {
         isolado)</label
       >
       <p class="footnote">
-        Desmarcar define esta como a principal e substitui a anterior. Só a principal acessa suas
-        memórias e pode consultar contexto das outras.
+        {{ form.localTest
+          ? 'Desmarcar ativa o Ayla-teste como conversa principal de teste.'
+          : 'Desmarcar define esta como a principal do dia a dia e substitui a anterior.' }}
       </p>
       <div class="form-actions">
         <button type="button" class="button secondary" :disabled="busy" @click="form = null">

@@ -2,8 +2,6 @@ package ayla.investment;
 
 import static ayla.investment.PortfolioData.*;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.assertj.core.api.Assertions.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -13,20 +11,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 class InvestmentBridgeCrudTest {
     final UUID id=UUID.randomUUID(),eventId=UUID.randomUUID();
-    final String key="test-investment-bridge-key-123456789";
     PortfolioService portfolio;
-    MockMvc api;
+    InvestmentBridge bridge;
+    final tools.jackson.databind.json.JsonMapper json=tools.jackson.databind.json.JsonMapper.builder().build();
     View view;
     @BeforeEach void setup(){
         portfolio=mock(PortfolioService.class);var jdbc=mock(JdbcTemplate.class);
         when(jdbc.queryForList(anyString(),eq(String.class),eq("owned-session"))).thenReturn(List.of("owner"));
-        var bridge=new InvestmentBridge(mock(InvestmentService.class),jdbc,key);bridge.setPortfolio(portfolio);
-        api=MockMvcBuilders.standaloneSetup(bridge).setControllerAdvice(new ayla.finance.FinanceExceptionHandler()).build();
+        bridge=new InvestmentBridge(mock(InvestmentService.class),jdbc);bridge.setPortfolio(portfolio);
         var rate=new Rate(RateType.CDI,new BigDecimal("100"),DayBasis.BUSINESS);
         var p=new Position(id,"Reserva","Banco",AssetType.CDB,"",LocalDate.parse("2026-10-31"),100_000,95_000,rate,null,"Preservar",3);
         var event=new Event(eventId,EventType.WITHDRAWAL,LocalDate.parse("2026-11-01"),20_000,"Resgate caixinha",null);
@@ -37,8 +32,7 @@ class InvestmentBridgeCrudTest {
         when(portfolio.deleteEvent("owner",id,eventId,3)).thenReturn(view);
     }
     void call(String operation,String body)throws Exception {
-        api.perform(post("/internal/hermes/investment/"+operation).header("Authorization","Bearer "+key)
-            .header("X-Ayla-Session","owned-session").contentType("application/json").content(body)).andExpect(status().isOk());
+        bridge.execute("owned-session",operation,json.readValue(body,InvestmentBridge.Command.class));
     }
     @Test void partialEditPreservesTheOriginalBalanceRateAndOtherFields()throws Exception{
         call("save_position","{\"id\":\""+id+"\",\"version\":3,\"name\":\"Reserva nova\"}");
@@ -63,9 +57,9 @@ class InvestmentBridgeCrudTest {
     @Test void deletingTheHoldingRequiresItsVersionAndOwnedSession()throws Exception{
         call("delete_position","{\"id\":\""+id+"\",\"version\":3}");
         verify(portfolio).delete("owner",id,3);
-        api.perform(post("/internal/hermes/investment/delete_position").header("Authorization","Bearer "+key)
-            .header("X-Ayla-Session","another-session").contentType("application/json").content("{\"id\":\""+id+"\",\"version\":3}"))
-            .andExpect(status().isForbidden());
+        var command=json.readValue("{\"id\":\""+id+"\",\"version\":3}",InvestmentBridge.Command.class);
+        assertThatThrownBy(()->bridge.execute("another-session","delete_position",command))
+                .isInstanceOfSatisfying(ayla.finance.FinanceException.class,e->assertThat(e.status()).isEqualTo(403));
         verify(portfolio,times(1)).delete(anyString(),any(),anyLong());
     }
 }

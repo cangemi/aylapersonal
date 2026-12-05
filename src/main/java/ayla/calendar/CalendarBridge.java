@@ -5,27 +5,25 @@ import java.time.LocalDate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
-import io.swagger.v3.oas.annotations.Hidden;
 import static ayla.calendar.CalendarData.*;
 
-@Hidden @RestController @RequestMapping("/internal/hermes/calendar")
+@org.springframework.stereotype.Service
 public class CalendarBridge {
     private final CalendarService calendar;private final GoogleCalendarSync google;private final JdbcTemplate jdbc;
     public CalendarBridge(CalendarService calendar,GoogleCalendarSync google,JdbcTemplate jdbc){this.calendar=calendar;this.google=google;this.jdbc=jdbc;}
     public record Command(UUID id,@Min(0) Long version,LocalDate from,LocalDate to,@Size(max=200) String query,@Min(0) Integer page,@Min(1) @Max(100) Integer size,@Valid Input event,@Size(min=1,max=20) List<@Valid Target> targets,java.time.OffsetDateTime remindAt,@Min(1) @Max(40320) Integer delayMinutes,java.time.OffsetDateTime startsAt,java.time.OffsetDateTime endsAt,@Valid Plan plan,@Size(min=1,max=10) List<@NotNull @Valid Change> changes){}
-    @PostMapping("/{operation}") @Transactional
-    public Object execute(@RequestHeader("X-Ayla-Session") String session,@PathVariable String operation,@Valid @RequestBody Command command){
-        var owners=jdbc.queryForList("select user_id from chat_conversations where hermes_session_id=?",String.class,session);
+    @Transactional
+    public Object execute(String session,String operation,@Valid Command command){
+        var owners=jdbc.queryForList("select user_id from chat_conversations where session_id=? and deleted_at is null",String.class,session);
         if(owners.size()!=1)throw CalendarService.error(403,"Abra a conversa pela API Java.");String user=owners.getFirst();ayla.monitoring.MonitoringContext.user(user);
         String receipt=null;
         if(Set.of("save","cancel","cancel_many","remind","apply").contains(operation)){
-            var turns=jdbc.queryForList("select t.id from finance_agent_turns t join chat_conversations c on c.id=t.conversation_id where c.hermes_session_id=? and t.user_id=? order by t.sequence desc limit 1",UUID.class,session,user);
+            var turns=jdbc.queryForList("select t.id from finance_agent_turns t join chat_conversations c on c.id=t.conversation_id where c.session_id=? and t.user_id=? order by t.sequence desc limit 1",UUID.class,session,user);
             if(turns.isEmpty())throw CalendarService.error(409,"Faça o pedido na conversa antes de alterar a agenda.");
             receipt="agent:"+turns.getFirst()+":"+CalendarService.hash(operation+tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(command));
         }
-        UUID conversation=jdbc.queryForObject("select id from chat_conversations where hermes_session_id=? and user_id=?",UUID.class,session,user);
+        UUID conversation=jdbc.queryForObject("select id from chat_conversations where session_id=? and user_id=?",UUID.class,session,user);
         return switch(operation){
             case "plan" -> calendar.rememberPlan(user,conversation,command.plan());
             case "plan_clear" -> {calendar.clearPlan(user,conversation);yield Map.of("cleared",true);}

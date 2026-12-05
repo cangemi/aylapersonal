@@ -14,6 +14,7 @@ function loadConfig(env = process.env) {
         apiKey: env.AYLA_WHATSAPP_API_KEY || '',
         sessionKey: Buffer.from(env.WHATSAPP_SESSION_KEY || '', 'base64'),
         commandToken: COMMAND_TOKEN,
+        localTestGroup: env.WHATSAPP_LOCAL_TEST_GROUP === 'true',
         javaUrl: (env.WHATSAPP_JAVA_BASE_URL || env.AYLA_JAVA_BASE_URL || 'http://127.0.0.1:8080').replace(/\/$/, ''),
         authDir: path.resolve(env.WHATSAPP_AUTH_DIR || path.join(os.tmpdir(), 'ayla-whatsapp')),
         browserPath: env.PUPPETEER_EXECUTABLE_PATH || undefined,

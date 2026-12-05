@@ -14,7 +14,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 
 @RestController
 @RequestMapping("/api/v1/conversations")
-@Tag(name = "Conversas", description = "Conversas do usuário atual; cada conversa tem uma sessão própria do Hermes.")
+@Tag(name = "Conversas", description = "Conversas do usuário atual; cada conversa tem um identificador de sessão próprio.")
 public class ConversationController {
     public record Create(@Schema(description = "Título opcional. Se vazio, usa Nova conversa.", example = "Jogos") @Size(max = 120) String title) {}
     private final ConversationService conversations;
@@ -39,7 +39,7 @@ public class ConversationController {
     @Operation(summary="Apagar uma conversa pelo frontend",description="Memórias e dados pessoais permanecem. removeWhatsappGroup=true exige comprovar novamente que o grupo principal tem apenas o próprio número. Invocações removem somente o histórico da Ayla.")
     public Object delete(@PathVariable UUID id,@RequestParam(defaultValue="false") boolean removeWhatsappGroup,Principal principal){return deletion.delete(identity.resolve(principal),id,removeWhatsappGroup);}
     @GetMapping("/{id}/messages")
-    @Operation(summary="Carregar mensagens salvas de uma conversa",description="Lê somente a sessão Hermes pertencente ao usuário autenticado. Traz as mensagens mais recentes em ordem cronológica; nextOffset permite carregar páginas anteriores. Não retorna ferramentas, raciocínio nem instruções internas. Limite padrão 100, máximo 200. Conversa ainda sem sessão retorna lista vazia.")
+    @Operation(summary="Carregar mensagens salvas de uma conversa",description="Lê o histórico local da conversa do usuário autenticado. Traz as mensagens mais recentes em ordem cronológica; nextOffset permite carregar páginas anteriores. Não retorna ferramentas, raciocínio nem instruções internas. Limite padrão 100, máximo 200. Conversa ainda sem sessão retorna lista vazia.")
     public org.springframework.http.ResponseEntity<ConversationHistory.Page> messages(@PathVariable UUID id,
             @RequestParam(defaultValue="100") int limit,@RequestParam(defaultValue="0") int offset,
             @Parameter(hidden=true) Principal principal) {
@@ -47,7 +47,7 @@ public class ConversationController {
                 .body(history.list(identity.resolve(principal),id,limit,offset));
     }
     @PostMapping @ResponseStatus(org.springframework.http.HttpStatus.CREATED)
-    @Operation(summary = "Criar e ativar uma conversa", description = "Torna a nova conversa atual. O corpo é opcional; a sessão no Hermes será criada no primeiro envio de mensagem.",
+    @Operation(summary = "Criar e ativar uma conversa", description = "Torna a nova conversa atual. O corpo é opcional; a sessão local é atribuída na criação.",
         responses = @ApiResponse(responseCode = "201", description = "Conversa criada e definida como atual"))
     public ConversationService.View create(@Valid @RequestBody(required = false) Create request,
                                             @Parameter(hidden = true) Principal principal) {

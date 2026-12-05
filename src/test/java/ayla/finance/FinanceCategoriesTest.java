@@ -16,6 +16,9 @@ class FinanceCategoriesTest {
         assertEquals("Investimento", FinanceCategories.resolve(null, "coloquei 100 na caixinha"));
         assertEquals("Investimento", FinanceCategories.resolve(null, "tirei da caixinha"));
         assertEquals("Investimento", FinanceCategories.resolve(null, "investi 50"));
+        assertEquals("Alimentação", FinanceCategories.resolve(null, "banana"));
+        assertEquals("Alimentação", FinanceCategories.resolve(null, "banana prata"));
+        assertEquals("Alimentação", FinanceCategories.resolve(null, "2 maçãs e 1 laranja"));
     }
 
     @Test void keepsExplicitCategoriesAndFallsBackToOutros() {

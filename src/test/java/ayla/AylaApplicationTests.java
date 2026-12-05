@@ -6,7 +6,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ayla.chat.session.*;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
@@ -64,32 +64,15 @@ class AylaApplicationTests {
         assertThat(conversations.list(user)).hasSize(1);
     }
 
-    @Test void unprovisionedUserCannotUseOwnersHermesMemory() {
-        String user = "future-user-" + UUID.randomUUID();
-        assertThatThrownBy(() -> conversations.resolve(user, null, null)).isInstanceOfSatisfying(HermesException.class,
-                e -> assertThat(e.status()).isEqualTo(503));
-    }
 
-    @Test void hermesSessionRotationKeepsStableConversationAndOwnership() {
-        String user = provisionUser();
-        var initial = conversations.resolve(user, null, null);
-        String rotated = UUID.randomUUID().toString();
-        conversations.updateHermesSession(user, initial.conversationId(), initial.sessionId(), rotated);
-        var continued = conversations.resolve(user, null, null);
-        assertThat(continued.conversationId()).isEqualTo(initial.conversationId());
-        assertThat(continued.sessionId()).isEqualTo(rotated);
-        assert404(() -> conversations.resolve(user, null, initial.sessionId()));
-        assertThatThrownBy(() -> conversations.updateHermesSession(user, initial.conversationId(), initial.sessionId(), "stale"))
-                .isInstanceOfSatisfying(HermesException.class, e -> assertThat(e.status()).isEqualTo(409));
-    }
 
     private String provisionUser() {
         String user = "user-" + UUID.randomUUID();
-        jdbc.update("insert into chat_users(user_id,hermes_profile,created_at) values (?, ?, current_timestamp)", user, "profile-" + UUID.randomUUID());
+        jdbc.update("insert into chat_users(user_id,created_at) values (?, current_timestamp)", user);
         return user;
     }
     private void assert404(org.assertj.core.api.ThrowableAssert.ThrowingCallable action) {
-        assertThatThrownBy(action).isInstanceOfSatisfying(HermesException.class, e -> assertThat(e.status()).isEqualTo(404));
+        assertThatThrownBy(action).isInstanceOfSatisfying(LocalModelException.class, e -> assertThat(e.status()).isEqualTo(404));
     }
 
 }

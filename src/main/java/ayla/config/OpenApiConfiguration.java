@@ -16,16 +16,16 @@ public class OpenApiConfiguration {
                 .title("Ayla API")
                 .version("v1")
                 .description("""
-                        API da assistente pessoal Ayla, com execução de agente e pesquisa pelo Hermes.
+                        API da assistente pessoal Ayla, com inferência e ferramentas locais no Ollama.
 
                         **Comece pelo POST /api/v1/chat:** envie apenas message para continuar a conversa atual.
                         Use searchRequired=true para exigir pesquisa ou conversationId para escolher uma conversa.
-                        Crie e alterne conversas na seção Conversas. Consulte modelos gratuitos e configure o agente em Hermes.
+                        Crie e alterne conversas na seção Conversas. Personalize as instruções nas configurações da Ayla.
 
                         Primeiro crie o login em /api/v1/auth/setup com a chave local X-Ayla-Setup-Key.
                         Entre em /api/v1/auth/login e use o accessToken no botão Authorize.
                         Tokens podem ser renovados em /api/v1/auth/refresh. Todos os dados pessoais exigem
-                        autenticação; chaves internas do Hermes e WhatsApp ficam apenas nos servidores.
+                        autenticação; chaves internas do WhatsApp ficam apenas nos servidores.
                         """));
     }
 }

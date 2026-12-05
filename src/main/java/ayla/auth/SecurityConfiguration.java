@@ -19,7 +19,6 @@ public class SecurityConfiguration {
             HttpSecurity http,
             AuthService auth,
             ayla.monitoring.MonitoringFilter monitoring,
-            @Value("${ayla.finance.bridge-key:}") String hermesKey,
             @Value("${ayla.whatsapp.api-key:}") String whatsappKey
     ) throws Exception {
 
@@ -54,7 +53,7 @@ public class SecurityConfiguration {
                 )
 
                 .addFilterBefore(
-                        new AuthTokenFilter(auth, hermesKey, whatsappKey),
+                        new AuthTokenFilter(auth, whatsappKey),
                         AnonymousAuthenticationFilter.class
                 )
                 .addFilterBefore(
@@ -67,6 +66,16 @@ public class SecurityConfiguration {
                         .dispatcherTypeMatchers(
                                 DispatcherType.ERROR
                         ).permitAll()
+
+                        .requestMatchers(request -> request.getDispatcherType() == DispatcherType.ASYNC
+                                && request.getRequestURI().equals(request.getContextPath()+"/api/v1/chat/voice-stream")
+                                && Boolean.TRUE.equals(request.getAttribute(
+                                        ayla.chat.controller.TurnPreviewController.AUTHORIZED_STREAM))).permitAll()
+
+                        .requestMatchers(request -> request.getDispatcherType() == DispatcherType.ASYNC
+                                && request.getRequestURI().equals(request.getContextPath()+"/api/v1/me/agent/voice/speech-stream")
+                                && Boolean.TRUE.equals(request.getAttribute(
+                                        ayla.voice.MyAgentController.AUTHORIZED_AUDIO_STREAM))).permitAll()
 
                         .requestMatchers(
                                 HttpMethod.OPTIONS,
@@ -114,9 +123,6 @@ public class SecurityConfiguration {
                                 "/api/v1/auth/forgot-password"
                         ).permitAll()
 
-                        .requestMatchers(
-                                "/internal/hermes/**"
-                        ).hasRole("HERMES")
 
                         .requestMatchers(
                                 "/internal/monitoring/whatsapp"
@@ -125,7 +131,6 @@ public class SecurityConfiguration {
                         .requestMatchers(
                                 "/api/v1/auth/users",
                                 "/api/v1/auth/users/**",
-                                "/api/v1/hermes/**",
                                 "/api/v1/monitoring/**",
                                 "/api/v1/monitoring",
                                 "/actuator/info"

@@ -26,11 +26,10 @@ public class AuthService {
     private final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder(12);
     private final SecureRandom random=new SecureRandom();
     private final String dummyHash=passwords.encode("dummy-password-not-a-login");
-    private final ayla.hermes.HermesAccountService hermes;
     private final ayla.whatsapp.WhatsappGateway whatsapp;
-    public AuthService(JdbcTemplate jdbc,ChatUserRepository users,UserProfileService profiles,@org.springframework.context.annotation.Lazy ayla.hermes.HermesAccountService hermes,ayla.whatsapp.WhatsappGateway whatsapp,@Value("${ayla.chat.owner-id:local-owner}") String ownerId,
+    public AuthService(JdbcTemplate jdbc,ChatUserRepository users,UserProfileService profiles,ayla.whatsapp.WhatsappGateway whatsapp,@Value("${ayla.chat.owner-id:local-owner}") String ownerId,
                        @Value("${ayla.auth.setup-key:}") String setupKey) {
-        this.hermes=hermes;this.whatsapp=whatsapp;
+        this.whatsapp=whatsapp;
         this.jdbc=jdbc;this.users=users;this.profiles=profiles;this.ownerId=ownerId;this.setupKey=setupKey.getBytes(StandardCharsets.UTF_8);
     }
     private static final RowMapper<Identity> IDENTITY=(rs,n)->new Identity(rs.getString("user_id"),rs.getString("username"),rs.getString("role"),rs.getObject("id",UUID.class));
@@ -80,7 +79,6 @@ public class AuthService {
         if(rows.isEmpty())throw new AuthException(404,"Usuário não encontrado.");
         if("OWNER".equals(rows.getFirst().get("role"))||ownerId.equals(targetId))throw new AuthException(403,"O superadministrador não pode ser excluído.");
         String instances="select id from whatsapp_instances where owner_user_id=?";
-        hermes.delete(targetId);
         try{whatsapp.post("/ayla/logout",targetId);}catch(RuntimeException ignored){}
         try{whatsapp.post("/logout",targetId);}catch(RuntimeException ignored){}
         jdbc.update("delete from auth_refresh_tokens where session_id in (select id from auth_sessions where user_id=?)",targetId);
@@ -117,10 +115,10 @@ public class AuthService {
             });
         }
     }
-    public void requireActiveAgentSession(String session) {
+    public void requireActiveAgentSession(String user,String session) {
         if(session==null||session.isBlank())throw new AuthException(403,"Sessão da conversa inválida.");
-        var owners=jdbc.queryForList("select c.user_id from chat_conversations c join auth_accounts a on a.user_id=c.user_id where c.hermes_session_id=? and a.enabled and c.deleted_at is null",String.class,session);
-        if(owners.size()!=1)throw new AuthException(403,"Usuário ou sessão sem acesso às ferramentas.");
+        var owners=jdbc.queryForList("select c.user_id from chat_conversations c join auth_accounts a on a.user_id=c.user_id where c.session_id=? and a.enabled and c.deleted_at is null",String.class,session);
+        if(owners.size()!=1 || !user.equals(owners.getFirst()))throw new AuthException(403,"Usuário ou sessão sem acesso às ferramentas.");
         ayla.monitoring.MonitoringContext.user(owners.getFirst());
     }
     private User create(String id,Credentials input,String role) {
@@ -128,7 +126,7 @@ public class AuthService {
         jdbc.queryForObject("select pg_advisory_xact_lock(hashtext(?))",Object.class,"auth-name:"+username);
         if(Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from auth_accounts where username=?)",Boolean.class,username)))
             throw new AuthException(409,"Este login já está em uso.");
-        users.ensureUser(id,id.equals(ownerId)?"default":null);
+        users.ensureUser(id);
         jdbc.update("insert into auth_accounts(user_id,username,password_hash,role,onboarded,password_temporary) values (?,?,?,?,false,?)",id,username,passwords.encode(input.password()),role,"USER".equals(role));
         bindConnectedNumber(id,false);
         return view(id,username,role);
@@ -212,9 +210,6 @@ public class AuthService {
         if(profiles.name(identity.userId())==null)throw new AuthException(409,"Informe seu nome para continuar.");
         if(Boolean.TRUE.equals(jdbc.queryForObject("select password_temporary from auth_accounts where user_id=?",Boolean.class,identity.userId())))
         throw new AuthException(409,"Troque a senha provisória para continuar.");
-        boolean hermesReady;
-        try{hermesReady=hermes.ready(identity.userId());}catch(RuntimeException e){hermesReady=false;}
-        if(!hermesReady)throw new AuthException(409,"Conclua a configuração do Hermes para continuar.");
         jdbc.update("update auth_accounts set onboarded=true,updated_at=now() where user_id=?",identity.userId());
         return me(identity);
     }

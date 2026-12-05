@@ -15,8 +15,10 @@ public final class FinanceCategories {
     private static final Map<String, List<String>> KEYWORDS = new LinkedHashMap<>();
     static {
         KEYWORDS.put("Investimento", List.of("caixinha", "caixinhas", "investimento", "investimentos", "investi", "investir", "investindo", "aporte", "aportei", "aportar", "resgate", "resgatei", "resgatar", "apliquei", "aplicacao", "guardei", "guardar", "retirei", "saquei", "cdb", "lci", "lca", "tesouro", "acoes", "fii", "cripto", "bitcoin", "poupanca", "rendimento da caixinha"));
-        KEYWORDS.put("Mercado", List.of("mercado", "supermercado", "atacadao", "hortifruti", "feira", "acougue", "padaria", "sacolao", "assai", "carrefour"));
-        KEYWORDS.put("Alimentação", List.of("restaurante", "lanche", "almoco", "jantar", "cafe", "pizza", "hamburguer", "ifood", "sorvete", "marmita", "bar ", "cerveja", "delivery", "salgado", "pastel", "acai"));
+        KEYWORDS.put("Mercado", List.of("mercado", "supermercado", "atacadao", "hortifruti", "feira", "acougue", "padaria", "sacolao", "assai", "carrefour", "panetone", "panetones",
+                "refrigerante", "refrigerantes", "coca-cola", "coca cola"));
+        KEYWORDS.put("Alimentação", List.of("restaurante", "lanche", "almoco", "jantar", "cafe", "pizza", "hamburguer", "ifood", "sorvete", "marmita", "bar ", "cerveja", "delivery", "salgado", "pastel", "acai",
+                "banana", "fruta", "frutas", "maca", "laranja", "uva", "manga", "morango", "abacaxi", "melancia", "pera", "mamao", "kiwi", "morango", "goiaba", "papaya", "abacate", "coco", "bananao"));
         KEYWORDS.put("Transporte", List.of("gasolina", "combustivel", "etanol", "uber", "99", "onibus", "metro", "estacionamento", "pedagio", "passagem", "ipva", "oficina", "mecanico", "carro", "moto", "oleo", "pneu", "lavagem"));
         KEYWORDS.put("Contas", List.of("luz", "energia", "agua", "internet", "telefone", "celular", "gas", "condominio", "aluguel", "iptu", "conta de"));
         KEYWORDS.put("Casa", List.of("bacia", "vaso", "movel", "sofa", "cama", "colchao", "eletrodomestico", "geladeira", "fogao", "reforma", "tinta", "cimento", "ferramenta", "limpeza", "detergente", "pia", "chuveiro", "torneira", "casa", "decoracao", "lampada", "faxina"));

@@ -29,6 +29,6 @@ class AiUsageAccessTest {
 
         var unavailable=mock(org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate.class);
         when(unavailable.queryForList(anyString(),anyMap(),eq(String.class))).thenThrow(new IllegalStateException("offline"));
-        assertThatCode(()->new AiUsageService(unavailable).record("profile",Map.of(),null,502,1)).doesNotThrowAnyException();
+        assertThatCode(()->new AiUsageService(unavailable).record("profile","model","CHAT",null,502,1)).doesNotThrowAnyException();
     }
 }

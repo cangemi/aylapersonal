@@ -4,7 +4,7 @@ import static ayla.alarm.AlarmData.*;
 import org.springframework.jdbc.core.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.sql.Timestamp;
 import java.time.*;
 import java.util.*;
@@ -261,6 +261,6 @@ public class AlarmService {
         }
     }
 
-    static HermesException error(int status, String message) { return new HermesException(status, message); }
+    static LocalModelException error(int status, String message) { return new LocalModelException(status, message); }
 }
 
