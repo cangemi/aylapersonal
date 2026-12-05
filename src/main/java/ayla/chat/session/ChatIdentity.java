@@ -1,6 +1,6 @@
 package ayla.chat.session;
 
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.security.Principal;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -14,10 +14,10 @@ public class ChatIdentity {
     }
     public String resolve(Principal principal) {
         if (principal != null && principal.getName() != null && !principal.getName().isBlank()) {
-            if (principal.getName().length() > 255) throw new HermesException(400, "Identificador de usuário inválido.");
+            if (principal.getName().length() > 255) throw new LocalModelException(400, "Identificador de usuário inválido.");
             return principal.getName();
         }
-        throw new HermesException(401, "Autentique-se para acessar suas conversas.");
+        throw new LocalModelException(401, "Autentique-se para acessar suas conversas.");
     }
     public String ownerId() { return ownerId; }
 }

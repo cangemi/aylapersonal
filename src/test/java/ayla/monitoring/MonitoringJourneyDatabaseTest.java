@@ -18,7 +18,7 @@ class MonitoringJourneyDatabaseTest {
     MonitoringService service;
     @org.junit.jupiter.api.BeforeEach void setup() throws Exception {
         jdbc=new JdbcTemplate(new DriverManagerDataSource(database.getJdbcUrl(),database.getUsername(),database.getPassword()));
-        jdbc.execute("drop table if exists ai_usage_events,application_events,chat_jobs,chat_conversations,auth_accounts,chat_users cascade");
+        jdbc.execute("drop table if exists ai_usage_events,application_events,agent_tool_calls,chat_jobs,chat_conversations,auth_accounts,chat_users cascade");
         jdbc.execute("create table auth_accounts(user_id varchar(255) primary key,username varchar(120),display_name varchar(120))");
         jdbc.execute("create table chat_users(user_id varchar(255),hermes_profile varchar(64))");
         try(var migration=getClass().getResourceAsStream("/db/migration/V25__application_monitoring.sql")) {
@@ -32,6 +32,9 @@ class MonitoringJourneyDatabaseTest {
         }
         jdbc.execute("create table chat_conversations(id uuid primary key)");
         try(var migration=getClass().getResourceAsStream("/db/migration/V31__durable_chat_queue.sql")) {
+            jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
+        }
+        try(var migration=getClass().getResourceAsStream("/db/migration/V63__agent_tool_calls.sql")) {
             jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
         }
         jdbc.update("insert into auth_accounts(user_id,username,display_name) values ('alice','alice@example.org','Alice')");

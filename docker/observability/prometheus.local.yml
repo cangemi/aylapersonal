@@ -39,7 +39,7 @@ scrape_configs:
           - http://host.docker.internal:8080/readyz
           - http://frontend:3000/healthz
           - http://whatsapp:4000/health
-          - http://hermes:8642/health
+          - http://ollama:11434/api/version
           - http://loki:3100/ready
           - http://tempo:3200/ready
           - http://grafana:3000/api/health

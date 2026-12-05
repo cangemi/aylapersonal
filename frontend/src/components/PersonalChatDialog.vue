@@ -12,7 +12,12 @@ const status = ref(null),
   ready = ref(false),
   pictureWarning = ref(false)
 const connected = computed(() => status.value?.ready ?? status.value?.connected ?? false)
-const dedicated = computed(() => status.value?.mode === 'dedicated')
+const localTest = computed(() => status.value?.localTestGroup === true)
+const dedicated = computed(() => status.value?.mode === 'dedicated' && !localTest.value)
+const groupName = computed(() => (localTest.value ? 'Ayla-teste' : 'Ayla'))
+const personalChatId = computed(() =>
+  localTest.value ? status.value?.personalTestChatId : status.value?.personalChatId,
+)
 async function load() {
   loading.value = true
   error.value = ''
@@ -29,7 +34,9 @@ async function create() {
   busy.value = true
   error.value = ''
   try {
-    const result = await api('/me/whatsapp/personal-chat', { method: 'POST' })
+    const result = await api('/me/whatsapp/personal-chat' + (localTest.value ? '/test' : ''), {
+      method: 'POST',
+    })
     if (result.mode === 'dedicated') {
       window.location.assign(result.url)
       return
@@ -49,7 +56,7 @@ onMounted(load)
     <div class="personal-chat-preview">
       <img src="/ayla-chat.png" alt="Avatar da Ayla" width="80" height="80" />
       <div>
-        <strong>Ayla</strong>
+        <strong>{{ groupName }}</strong>
         <p>Sua conversa pessoal no WhatsApp.</p>
       </div>
     </div>
@@ -65,14 +72,17 @@ onMounted(load)
       Um grupo só com seu número, com a foto da Ayla. Ele será sua conversa principal; se já
       existir, vamos reutilizá-lo.
     </p>
-    <p v-if="connected" class="muted">
+    <p v-if="connected && localTest" class="muted">
+      O Ayla-teste fica como principal de teste e convive com a principal do dia a dia.
+    </p>
+    <p v-else-if="connected" class="muted">
       A conversa principal anterior passa a atender quando você chamar Ayla0101.
     </p>
     <div v-if="error" class="banner error" role="alert">
       {{ error }}<button class="text-link" :disabled="busy" @click="load">Atualizar conexão</button>
     </div>
     <p v-if="ready" class="banner success" role="status">
-      Tudo pronto! Abra seu WhatsApp e procure o grupo Ayla.
+      Tudo pronto! Abra seu WhatsApp e procure o grupo {{ groupName }}.
     </p>
     <p v-if="pictureWarning" class="banner error" role="alert">
       A conversa está pronta, mas a foto não foi atualizada. Tente novamente para aplicar a imagem.
@@ -98,9 +108,9 @@ onMounted(load)
         <Icon name="phone" :size="17" />{{
           busy
             ? 'Preparando…'
-            : status?.personalChatId || ready
-              ? 'Continuar conversa com Ayla'
-              : 'Começar conversa com Ayla'
+            : personalChatId || ready
+              ? `Continuar conversa com ${groupName}`
+              : `Começar conversa com ${groupName}`
         }}
         <Icon v-if="dedicated" name="external" :size="17" />
         <span v-if="dedicated" class="sr-only"> (abre o WhatsApp fora da Ayla)</span>

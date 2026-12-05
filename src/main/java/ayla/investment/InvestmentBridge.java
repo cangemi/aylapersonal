@@ -2,30 +2,23 @@ package ayla.investment;
 
 import static ayla.investment.InvestmentData.*;
 import ayla.finance.FinanceException;
-import io.swagger.v3.oas.annotations.Hidden;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.*;
 
-@Hidden
-@RestController
-@RequestMapping("/internal/hermes/investment")
+@org.springframework.stereotype.Service
 public class InvestmentBridge {
     private final InvestmentService service;
     private final JdbcTemplate jdbc;
-    private final byte[] key;
     private PortfolioService portfolio;
     @org.springframework.beans.factory.annotation.Autowired
     public void setPortfolio(PortfolioService portfolio){this.portfolio=portfolio;}
-    public InvestmentBridge(InvestmentService service, JdbcTemplate jdbc, @Value("${ayla.finance.bridge-key:}") String key) {
-        this.service = service; this.jdbc = jdbc; this.key = key.getBytes(StandardCharsets.UTF_8);
+    public InvestmentBridge(InvestmentService service, JdbcTemplate jdbc) {
+        this.service = service; this.jdbc = jdbc;
     }
 
     /** Valores em reais como texto ("1500.50"), convertidos aqui para centavos exatos. */
@@ -35,14 +28,9 @@ public class InvestmentBridge {
         LocalDate maturityDate,String notes,Long version,PortfolioData.EventType eventType,LocalDate date,String amount,
         UUID eventId,Integer year,Integer eventOffset,Integer eventLimit,Boolean clearMaturity) {}
 
-    @PostMapping("/{operation}")
-    public Object execute(@RequestHeader(value = "Authorization", defaultValue = "") String authorization,
-            @RequestHeader(value = "X-Ayla-Session", defaultValue = "") String session,
-            @PathVariable String operation, @RequestBody Command command) {
-        if (key.length < 32 || !authorization.startsWith("Bearer ")
-                || !MessageDigest.isEqual(key, authorization.substring(7).getBytes(StandardCharsets.UTF_8)))
-            throw new FinanceException(401, "Integração de investimentos não autorizada.");
-        var owners = jdbc.queryForList("select user_id from chat_conversations where hermes_session_id=?", String.class, session);
+    public Object execute(String session,
+            String operation, Command command) {
+        var owners = jdbc.queryForList("select user_id from chat_conversations where session_id=? and deleted_at is null", String.class, session);
         if (owners.size() != 1) throw new FinanceException(403, "Abra esta conversa pela API Java para acessar os investimentos.");
         String user = owners.getFirst();
         ayla.monitoring.MonitoringContext.user(user);
@@ -103,7 +91,7 @@ public class InvestmentBridge {
     private static long version(Command command){if(command.version()==null||command.version()<0)throw new FinanceException(400,"Consulte a versão atual da aplicação.");return command.version();}
     private String creationKey(String user,String session,PortfolioData.Input input){
         var jobs=jdbc.queryForList("""
-            select j.id from chat_jobs j join chat_conversations c on c.id=j.conversation_id where j.user_id=? and c.hermes_session_id=?
+            select j.id from chat_jobs j join chat_conversations c on c.id=j.conversation_id where j.user_id=? and c.session_id=?
             and (j.status='RUNNING' or (j.status='NEEDS_REVIEW' and j.review_released_at is null)) order by j.sequence desc limit 1
             """,UUID.class,user,session);
         return jobs.isEmpty()?null:"agent:"+jobs.getFirst()+":"+UUID.nameUUIDFromBytes(input.toString().getBytes(StandardCharsets.UTF_8));

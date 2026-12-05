@@ -1,5 +1,7 @@
 # Otimização de contexto — Ayla + Hermes
 
+> Registro histórico da integração anterior. Para os modelos e a implantação atuais, veja [PUBLICACAO_DOCKER.md](PUBLICACAO_DOCKER.md).
+
 ## Verificação posterior de execução (7 de novembro de 2026)
 
 Os dois pedidos inspecionados retornaram confirmações de despesa/resgate sem
@@ -50,13 +52,11 @@ Principais problemas encontrados:
 
 ## Estratégias implementadas
 
-### Ferramentas por demanda
+### Exposição das ferramentas
 
-Foi adotado o **Tool Search nativo**, sem novo roteador por palavras-chave nem chamada de LLM para classificação. O catálogo mantém as capacidades descobríveis; o modelo carrega schemas específicos com `tool_describe` ou pesquisa o catálogo quando necessário. Vários domínios podem ser utilizados no mesmo pedido, com validações e permissões existentes.
+O padrão atual é `AYLA_TOOL_SEARCH_MODE=off`. O configurador disponibiliza os schemas das integrações da Ayla diretamente no Hermes para a API, o WhatsApp e a CLI, inclusive nos perfis já existentes. A sessão continua aplicando as permissões de cada conversa.
 
-O modo é `on`, com catálogo `listing=auto`. A configuração não supõe que a janela anunciada pelo modelo seja suficiente para carregar todos os schemas. Descoberta hospedada de conectores foi desativada: os recursos atuais da Ayla são plugins locais, sem necessidade de consultar outros serviços ou criar contas. Nenhum modelo alternativo pago foi habilitado.
-
-O bootstrap verifica a presença do módulo nativo antes de habilitar o recurso; sem ele, mantém schemas completos. `AYLA_TOOL_SEARCH_MODE=off` permite voltar ao carregamento direto. A verificação de presença do módulo não substitui uma validação da versão da imagem em execução.
+`AYLA_TOOL_SEARCH_MODE=on` habilita a descoberta nativa se o módulo estiver disponível. Nesse modo, o modelo pode localizar e carregar schemas específicos pelo catálogo. Os conectores hospedados ficam desativados.
 
 O teto de iterações passa por padrão de 4 para 8, para comportar descoberta, consulta, alteração e resposta final. Isso **permite**, mas não exige mais chamadas. Ferramentas frias podem exigir uma ou duas rodadas adicionais; por isso menor contexto não garante menor latência em toda tarefa.
 
@@ -75,7 +75,7 @@ As regras operacionais compactas continuam disponíveis globalmente por seguran�
 
 A seleção é uma visão temporária da requisição; não altera nem apaga o histórico persistido. Conserva trocas recentes completas, com papéis e pares de chamadas/resultados de ferramentas. O turno atual, suas correções e resultados em andamento são preservados integralmente.
 
-O padrão mantém o horizonte anterior de seis turnos e deriva o teto de 24.000 caracteres do limite anterior de seis falas de até 4.000 caracteres. Há um handoff extrativo de até 4.000 caracteres para trechos anteriores: são citações atribuídas, não um resumo inventado nem novas autorizações. Mídia antiga é substituída por um aviso explícito, mantendo o texto/análise registrada; a mídia do turno atual permanece intacta.
+O padrão usa até seis turnos recentes e um teto de 24.000 caracteres. Trechos anteriores ficam disponíveis pela busca de histórico quando a última mensagem exigir esse contexto. A seleção mantém o texto de análises registradas e a mídia do turno atual.
 
 Quando a janela é fornecida pelo Hermes, usa-se adicionalmente seu estimador **aproximado** e limiar nativo para selecionar o histórico. Esse orçamento não é apresentado como tokenização exata nem como janela verificada diretamente no provedor. A ausência de janela permanece desconhecida; não se inventa capacidade por modelo. Sistema e turno atual podem excepcionalmente exceder o orçamento, pois não são cortados silenciosamente.
 
@@ -129,7 +129,6 @@ Os números não representam o prompt final no transporte, o tokenizer de um mod
 - `AYLA_AGENT_MAX_TURNS=8`
 - `AYLA_HISTORY_RECENT_TURNS=6`
 - `AYLA_HISTORY_MAX_CHARS=24000`
-- `AYLA_HISTORY_HANDOFF_CHARS=4000`
 - `AYLA_MEMORY_CONTEXT_MAX_CHARS=4000`
 
 Os limites em caracteres são configuráveis e provisórios; não são cotas de tokens calibradas por modelo. Ajustes por tipo de tarefa/modelo devem usar as métricas reais, sem assumir capacidades iguais entre modelos.

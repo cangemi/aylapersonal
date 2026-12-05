@@ -41,13 +41,34 @@ test('PostgreSQL persists contact CRUD, message deduplication and encrypted Remo
         await repo.authorize({phone:'5511999999999',name:'Automático',mentionOnly:false});
         assert.equal((await repo.get(contact.id)).mentionOnly,false);
         // Configuring another primary demotes the previous one and detaches its old session.
-        await pool.query('insert into chat_conversations(id,user_id,hermes_session_id,title,created_at) values ($1,$2,$3,$4,CURRENT_TIMESTAMP)',
+        await pool.query('insert into chat_conversations(id,user_id,session_id,title,created_at) values ($1,$2,$3,$4,CURRENT_TIMESTAMP)',
             [crypto.randomUUID(),config.ownerId,'old-primary-session','Principal antiga']);
-        await pool.query("update whatsapp_chats set conversation_id=(select id from chat_conversations where hermes_session_id='old-primary-session') where id=$1",[contact.id]);
+        await pool.query("update whatsapp_chats set conversation_id=(select id from chat_conversations where session_id='old-primary-session') where id=$1",[contact.id]);
         const other=await repo.authorize({phone:'5511777777777',name:'Principal nova',mentionOnly:false});
         assert.equal((await repo.get(contact.id)).mentionOnly,true);
         assert.equal((await repo.get(contact.id)).conversationId,null);
         assert.equal(other.mentionOnly,false);
+        const local=new WhatsappRepository(pool,{...config,localTestGroup:true});
+        const testId='120363000000000002@g.us';
+        await local.savePersonalGroup(testId,true);
+        const testChat=await local.authorize({chatId:testId,name:'Ayla-teste',mentionOnly:false},'personal-chat',true);
+        assert.equal((await local.get(other.id)).mentionOnly,false);
+        assert.equal(testChat.localTest,true);
+        assert.equal((await local.get(testChat.id)).mentionOnly,false);
+        assert.equal((await repo.list()).some(row=>row.localTest),false);
+        assert.equal(await repo.claim('local-test-message',testId),false);
+        assert.equal(await local.claim('local-test-message',testId),true);
+        await assert.rejects(repo.authorize({chatId:testId,name:'Ayla-teste',mentionOnly:false}),{status:404});
+        await repo.update(contact.id,{enabled:true,mentionOnly:false});
+        assert.equal((await local.get(testChat.id)).mentionOnly,false);
+        assert.equal((await repo.get(other.id)).mentionOnly,true);
+        await local.remove(testChat.id);
+        await assert.rejects(repo.authorize({chatId:testId,name:'Ayla-teste',mentionOnly:false}),{status:404});
+        const reauthorized=await local.authorize({chatId:testId,name:'Ayla-teste',mentionOnly:false},'owner');
+        assert.equal(reauthorized.localTest,true);
+        assert.equal((await repo.get(contact.id)).mentionOnly,false);
+        await local.remove(reauthorized.id);
+        await local.savePersonalGroup(null,true);
         await repo.remove(other.id);
         assert.equal(await repo.claim('message-1', contact.chatId), true);
         assert.equal(await repo.claim('message-1', contact.chatId), false);

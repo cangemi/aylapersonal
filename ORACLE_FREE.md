@@ -7,7 +7,7 @@ O arquivo `compose.oracle-free.yaml` ajusta os limites da aplicação e da obser
 | Serviço | Limite de RAM |
 |---|---:|
 | API Java | 2 × 768 MiB |
-| Hermes | 2 GiB |
+| Áudio local | 1 GiB |
 | WhatsApp / Chromium | 3 GiB |
 | PostgreSQL | 768 MiB |
 | Redis | 128 MiB |
@@ -20,7 +20,7 @@ A slice Linux `ayla.slice` limita **o conjunto** a 10 GiB e 1,8 CPU. Isso deixa 
 
 Os limites individuais de CPU permitem picos por serviço e, por isso, sua soma passa de duas CPUs. O teto compartilhado de 1,8 CPU continua valendo: serviços competem por esse orçamento, não recebem CPU reservada. Sob carga, haverá espera e aumento de latência.
 
-Cada API aceita dois chats ativos e até oito conexões com o banco. São quatro vagas de chat no conjunto; o provedor e o Hermes ainda podem limitar o processamento. O PostgreSQL aceita até 60 conexões, com buffers compartilhados de 128 MiB; o Redis limita seus dados a 64 MiB e o RabbitMQ começa a aplicar controle de fluxo de memória em 256 MiB. O teto do WhatsApp inclui Node e os navegadores: não significa capacidade ilimitada de contas conectadas.
+Cada API aceita dois chats ativos e até oito conexões com o banco. São quatro vagas de chat no conjunto; o contêiner Ollama processa uma inferência por vez. O PostgreSQL aceita até 60 conexões, com buffers compartilhados de 128 MiB; o Redis limita seus dados a 64 MiB e o RabbitMQ começa a aplicar controle de fluxo de memória em 256 MiB. O teto do WhatsApp inclui Node e os navegadores: não significa capacidade ilimitada de contas conectadas.
 
 ## Ativar na VPS Linux
 
@@ -30,10 +30,11 @@ Use Docker Engine com driver de cgroups `systemd`, cgroup v2 e systemd no host, 
 sudo bash scripts/Prepare-Oracle-Free.sh
 docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml config --quiet
 docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml pull
-docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml up -d --no-build
+docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml build local-audio
+docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml up -d --no-build --remove-orphans
 ```
 
-As imagens próprias precisam estar publicadas no Docker Hub; veja `PUBLICACAO_DOCKER.md`. Prefira uma tag de commit em `AYLA_IMAGE_TAG`. Compile e publique pelo GitHub Actions para não disputar CPU/RAM com builds na VPS. Todos os comandos de atualização devem manter os quatro arquivos Compose na mesma ordem. O script instala somente a slice, sem reiniciar Docker ou serviços existentes. `up` pode recriar os containers para aplicar os novos limites; os volumes são preservados.
+As imagens próprias precisam estar publicadas no Docker Hub; veja `PUBLICACAO_DOCKER.md`. Prefira uma tag de commit em `AYLA_IMAGE_TAG`. Compile e publique pelo GitHub Actions para não disputar CPU/RAM com builds na VPS. Todos os comandos de atualização devem manter os quatro arquivos Compose na mesma ordem. O deploy automático também executa o script com `sudo -n`, então o usuário `VPS_USER` precisa ter sudo sem senha. O script instala somente a slice, sem reiniciar Docker ou serviços existentes. `up` pode recriar os containers para aplicar os novos limites; os volumes são preservados.
 
 O overlay fixa os limites de pool e concorrência em 8 e 2 mesmo se seu `.env` ainda contiver os padrões genéricos 12 e 3. Para recalibrar, altere o overlay e recalcule o orçamento de todas as réplicas.
 

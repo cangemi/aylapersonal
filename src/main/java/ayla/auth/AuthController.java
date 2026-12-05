@@ -49,7 +49,7 @@ public class AuthController {
     @PostMapping("/change-password") @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary="Alterar senha e encerrar todas as sessões",description="Exige senha atual e nova senha. Depois, faça login novamente.")
     public void password(@AuthenticationPrincipal Identity identity,@Valid @RequestBody PasswordChange input){auth.changePassword(identity,input);}
-    @PostMapping("/users") @Operation(summary="Criar usuário adicional",description="Somente proprietário. Novo usuário tem dados isolados; conversar com Hermes exige configurar um perfil isolado para ele. Não compartilha o perfil do proprietário.")
+    @PostMapping("/users") @Operation(summary="Criar usuário adicional",description="Somente proprietário. Cada usuário tem conversas e dados isolados.")
     public ResponseEntity<User> user(@AuthenticationPrincipal Identity actor,@Valid @RequestBody Credentials input){auth.requireOwner(actor);return result(auth.createUser(input));}
     @GetMapping("/users") @Operation(summary="Listar todos os usuários cadastrados",description="Exclusivo do superadministrador. Busca por login/nome e paginação. Não retorna senhas, hashes, tokens ou dados de recuperação.")
     public ResponseEntity<UserPage> users(@AuthenticationPrincipal Identity actor,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size){return result(auth.users(actor,q,page,size));}

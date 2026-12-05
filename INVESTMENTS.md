@@ -20,7 +20,7 @@ A integração da Ayla usa `investment_portfolio`, `investment_get_position`, `i
 
 O CRUD pelo chat também inclui `investment_delete_position`, `investment_update_event` e `investment_delete_event`, com versões atuais e escopo do proprietário. Edições de aplicação e movimentação aceitam somente os campos alterados. `investment_get_position` pagina todo o histórico; `investment_analytics` consulta rendimentos com filtros. Pedidos para tentar novamente devem consultar o registro antes de repetir uma escrita.
 
-As chamadas de IA usam limite próprio `HERMES_INFERENCE_TIMEOUT_SECONDS` (600 segundos), separado das consultas normais e das verificações rápidas de saúde. Avisos de falha são persistidos no histórico pela migração V55, com a identidade do pedido para evitar duplicidade ao reabrir o chat. A V55 também recupera avisos dos pedidos antigos ainda retidos na fila. Reinicie API e Hermes para carregar as configurações e ferramentas atualizadas.
+As chamadas de IA usam limite próprio `AYLA_LOCAL_MODEL_TIMEOUT_SECONDS` (180 segundos por chamada ao Ollama), separado das consultas normais e das verificações rápidas de saúde. Avisos de falha são persistidos no histórico pela migração V55, com a identidade do pedido para evitar duplicidade ao reabrir o chat. A V55 também recupera avisos dos pedidos antigos ainda retidos na fila. Reinicie API e Ollama para carregar as configurações e ferramentas atualizadas.
 
 Fonte: [Portal de Dados Abertos do Banco Central](https://dadosabertos.bcb.gov.br/).
 

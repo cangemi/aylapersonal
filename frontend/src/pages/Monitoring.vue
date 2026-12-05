@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { api, query } from '../lib/api'
+import { cancelChatJob } from '../lib/chatQueue'
 import { timestamp, localDateTime } from '../lib/format'
 import { toast } from '../lib/ui'
 import Icon from '../components/Icon.vue'
@@ -43,6 +44,7 @@ const view = ref('users'),
   journeyBusy = ref(false)
 let timer,
   disposed = false
+const cancelling = ref(new Set())
 const sources = {
   WEB: 'Site',
   WHATSAPP: 'WhatsApp',
@@ -165,6 +167,22 @@ function changeTracesPage(direction) {
   tracesPage.value += direction
   load()
 }
+async function cancelTrace(call) {
+  if (!['QUEUED', 'RUNNING'].includes(call.status) || cancelling.value.has(call.id)) return
+  if (!window.confirm('Parar este processamento agora?')) return
+  cancelling.value = new Set(cancelling.value).add(call.id)
+  try {
+    await cancelChatJob(call.id)
+    toast('Processamento cancelado.')
+    await load()
+  } catch (e) {
+    toast(e.message || 'Não foi possível cancelar o processamento.', 'error')
+  } finally {
+    const next = new Set(cancelling.value)
+    next.delete(call.id)
+    cancelling.value = next
+  }
+}
 function selectView(next) {
   if (view.value === next) return
   view.value = next
@@ -196,6 +214,29 @@ async function showJourney(reference) {
     journeyBusy.value = false
   }
 }
+function formatToolJson(value) {
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2)
+  } catch {
+    return value || '—'
+  }
+}
+const journeyMetrics = computed(() => {
+  const call = journey.value
+  if (!call) return ''
+  const duration = call.duration_ms == null ? 'Em andamento' : number(call.duration_ms) + ' ms'
+  const count = number(call.ai_calls.length)
+  const usage = call.ai_calls.every((item) => item.total_tokens != null)
+    ? number(call.ai_calls.reduce((sum, item) => sum + Number(item.total_tokens), 0)) + ' tokens informados'
+    : 'total de tokens não informado'
+  return `${duration} · ${count} chamadas de IA · ${usage}`
+})
+const noToolCalls = 'Nenhuma chamada de ferramenta registrada para este pedido.'
+function inferenceTiming(item) {
+  return item?.prompt_ms == null
+    ? ''
+    : `Carga ${number(item.model_load_ms || 0)} ms · entrada ${number(item.prompt_ms)} ms · geração ${number(item.generation_ms || 0)} ms`
+}
 /** Timeline from message receipt to delivery: queue, AI calls and related events in order. */
 const timeline = computed(() => {
   const call = journey.value
@@ -221,11 +262,25 @@ const timeline = computed(() => {
     ...call.ai_calls.map((item, index) => ({
       key: 'ai-' + index,
       label: item.status >= 400
-        ? 'Falha na chamada ao Hermes'
-        : item.purpose === 'VISION' ? 'Resposta de imagem recebida do Hermes' : 'Resposta recebida do Hermes',
+        ? (item.provider === 'openai' ? 'Falha na chamada à OpenAI' : 'Falha na chamada ao Ollama')
+        : ({
+            VISION: 'Análise de imagem no Ollama',
+            DECISION: 'Seleção das ferramentas',
+            TOOL_ARGUMENTS: 'Preparação dos argumentos',
+          })[item.purpose] || (item.provider === 'openai' ? 'Resposta da OpenAI' : 'Resposta do Ollama'),
       at: item.occurred_at,
       detail: `${item.model || 'Modelo não informado'} · entrada ${tokens(item.input_tokens)} · saída ${tokens(item.output_tokens)} · total ${tokens(item.total_tokens)} tokens · ${number(item.duration_ms)} ms`,
       error: item.status >= 400,
+      inference: item,
+    })),
+    ...(call.tool_calls || []).map((item) => ({
+      key: 'tool-' + item.id,
+      label: item.tool_name,
+      at: item.started_at,
+      detail: ({ SUCCESS: 'Concluída', ERROR: 'Falhou', CACHED: 'Resultado reutilizado' })[item.status]
+        + ' · ' + number(item.duration_ms) + ' ms',
+      error: item.status === 'ERROR',
+      tool: item,
     })),
     ...call.related.map((item) => ({
       key: 'event-' + item.id,
@@ -259,6 +314,31 @@ const timeline = computed(() => {
   ]
   return steps.filter(Boolean).sort((a, b) => new Date(a.at) - new Date(b.at))
 })
+async function copyJourney() {
+  const call = journey.value
+  if (!call) return
+  const header = [jobStates[call.status] || call.status, sources[call.source] || call.source, call.user_name, journeyMetrics.value]
+    .filter(Boolean)
+    .join(' · ')
+  const steps = timeline.value.map((step, index) => {
+    const lines = [`${index + 1}. ${step.label} · ${timestamp(step.at)} · ${step.detail}`]
+    const timing = inferenceTiming(step.inference)
+    if (timing) lines.push(timing)
+    if (step.reason) lines.push(step.reason)
+    if (step.tool?.payload != null)
+      lines.push('Payload', formatToolJson(step.tool.payload), 'Resposta', formatToolJson(step.tool.response))
+    return lines.join('\n')
+  })
+  const text = ['Jornada da chamada', header, ...steps]
+  if (!call.tool_calls?.length) text.push(noToolCalls)
+  text.push(`Referência: ${call.id}`)
+  try {
+    await navigator.clipboard.writeText(text.join('\n\n'))
+    toast('Jornada copiada.')
+  } catch {
+    toast('Não consegui copiar a jornada.', 'error')
+  }
+}
 async function copyReference() {
   try {
     await navigator.clipboard.writeText(detail.value.id)
@@ -344,7 +424,7 @@ onBeforeUnmount(() => {
         >Buscar ação ou erro<input
           v-model="filters.q"
           maxlength="120"
-          placeholder="Ex.: financeiro, HermesException"
+          placeholder="Ex.: financeiro, LocalModelException"
       /></label>
       <button class="button primary" :disabled="loading">
         <Icon name="search" :size="16" />Aplicar filtros
@@ -480,6 +560,14 @@ onBeforeUnmount(() => {
                   </td>
                   <td data-label="Jornada">
                     <button class="button secondary" @click="showJourney(call.id)">Jornada</button>
+                    <button
+                      v-if="['QUEUED', 'RUNNING'].includes(call.status)"
+                      class="button secondary"
+                      :disabled="cancelling.has(call.id)"
+                      @click="cancelTrace(call)"
+                    >
+                      {{ cancelling.has(call.id) ? 'Parando…' : 'Parar' }}
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -644,18 +732,15 @@ onBeforeUnmount(() => {
         }}</span>
         <span class="tag">{{ sources[journey.source] || journey.source }}</span>
         <span class="tag">{{ journey.user_name }}</span>
-        <span class="tag"
-          >{{ journey.duration_ms == null ? 'Em andamento' : number(journey.duration_ms) + ' ms' }} ·
-          {{ number(journey.ai_calls.length) }} chamadas ao Hermes ·
-          {{ journey.ai_calls.every(call => call.total_tokens != null)
-              ? number(journey.ai_calls.reduce((sum, call) => sum + Number(call.total_tokens), 0)) + ' tokens informados'
-              : 'total de tokens não informado' }}</span
-        >
+        <span class="tag">{{ journeyMetrics }}</span>
+        <button class="icon-button monitor-journey-copy" type="button" aria-label="Copiar jornada"
+          title="Copiar jornada" @click="copyJourney">
+          <Icon name="copy" :size="18" />
+        </button>
       </div>
       <p class="muted">
-        A mensagem entra na fila e é enviada ao Hermes, que pode consultar o modelo e executar
-        ferramentas. Uma falha de comunicação não comprova execução da IA nem consumo zero.
-        Nenhuma mensagem é exibida aqui.
+        A Ayla executa pedidos diretos no sistema e consulta o modelo quando precisa interpretar a mensagem.
+        Abra os detalhes para ver os dados enviados e recebidos pelas ferramentas desta conta.
       </p>
       <ol class="monitor-timeline">
         <li v-for="step in timeline" :key="step.key" :class="{ error: step.error }">
@@ -664,16 +749,24 @@ onBeforeUnmount(() => {
             <strong>{{ step.label }}</strong>
             <small class="muted">{{ timestamp(step.at) }} · {{ step.detail }}</small>
             <small v-if="step.reason" class="monitor-error-text">{{ step.reason }}</small>
+            <small v-if="step.inference?.prompt_ms != null" class="muted">
+              {{ inferenceTiming(step.inference) }}
+            </small>
+            <details v-if="step.tool && step.tool.payload != null" class="monitor-tool-details">
+              <summary>Detalhes</summary>
+              <strong>Payload</strong>
+              <pre>{{ formatToolJson(step.tool.payload) }}</pre>
+              <strong>Resposta</strong>
+              <pre>{{ formatToolJson(step.tool.response) }}</pre>
+            </details>
             <button v-if="step.item" class="text-link" type="button" @click="showDetail(step.item); journey = null">
               Detalhes
             </button>
           </div>
         </li>
       </ol>
-      <p v-if="!journey.related.length" class="muted monitor-note">
-        Nenhuma outra ação da API foi vinculada a esse pedido além do envio e das chamadas ao
-        modelo. Ações executadas internamente pela Ayla (leitura do histórico, downloads de mídia e
-        ferramentas) não passam pela fila HTTP e nem aparecem aqui.
+      <p v-if="!journey.tool_calls?.length" class="muted monitor-note">
+        {{ noToolCalls }}
       </p>
       <p class="muted monitor-note">
         Referência: <code>{{ journey.id }}</code>
@@ -681,3 +774,10 @@ onBeforeUnmount(() => {
     </template>
   </Modal>
 </template>
+
+<style scoped>
+.monitor-journey-copy { margin-inline-start: auto; }
+.monitor-tool-details { margin-top: .5rem; }
+.monitor-tool-details summary { cursor: pointer; }
+.monitor-tool-details pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

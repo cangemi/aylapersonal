@@ -16,8 +16,9 @@ class AiUsageDatabaseTest {
     @Container static final PostgreSQLContainer<?> database=new PostgreSQLContainer<>("postgres:17-alpine");
     @Test void aggregatesSeparateRequestsByUserAndModelWithoutInventingMissingUsage() throws Exception {
         var jdbc=new JdbcTemplate(new DriverManagerDataSource(database.getJdbcUrl(),database.getUsername(),database.getPassword()));
-        jdbc.execute("create table chat_users(user_id varchar(255),hermes_profile varchar(64))");
-        jdbc.execute("create table auth_accounts(user_id varchar(255),username varchar(120),display_name varchar(120))");
+        jdbc.execute("create table chat_users(user_id varchar(255) primary key,hermes_profile varchar(64))");
+        jdbc.execute("create table auth_accounts(user_id varchar(255) primary key,username varchar(120),display_name varchar(120))");
+        jdbc.execute("create table chat_conversations(id uuid primary key)");
         try(var migration=getClass().getResourceAsStream("/db/migration/V25__application_monitoring.sql")) {
             jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
         }
@@ -27,13 +28,21 @@ class AiUsageDatabaseTest {
         try(var migration=getClass().getResourceAsStream("/db/migration/V47__monitoring_call_trace.sql")) {
             jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
         }
+        try(var migration=getClass().getResourceAsStream("/db/migration/V57__inference_context_metrics.sql")) {
+            jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
+        }
+        try(var migration=getClass().getResourceAsStream("/db/migration/V31__durable_chat_queue.sql")) {
+            jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
+        }
+        try(var migration=getClass().getResourceAsStream("/db/migration/V63__agent_tool_calls.sql")) {
+            jdbc.execute(new String(Objects.requireNonNull(migration).readAllBytes(),StandardCharsets.UTF_8));
+        }
         jdbc.update("insert into chat_users values ('alice','profile-alice'),('bob','profile-bob')");
         jdbc.update("insert into auth_accounts values ('alice','alice@example.org','Alice'),('bob','bob@example.org','Bob')");
         var service=new AiUsageService(new NamedParameterJdbcTemplate(jdbc));
-        var runtime=Map.of("provider","nous","model","nous/welcome");
-        service.record("profile-alice",Map.of("message","not stored"),Map.of("usage",Map.of("input_tokens",10,"output_tokens",4,"total_tokens",14),"runtime",runtime),200,20);
-        service.record("profile-alice",Map.of("message","not stored"),null,502,30);
-        service.record("profile-bob",Map.of("message",List.of()),Map.of("usage",Map.of("prompt_tokens",3,"completion_tokens",2,"runtime",runtime)),200,40);
+        service.record("alice","nous/welcome","CHAT",Map.of("prompt_eval_count",10,"eval_count",4),200,20);
+        service.record("alice","nous/welcome","CHAT",null,502,30);
+        service.record("bob","nous/welcome","VISION",Map.of("prompt_eval_count",3,"eval_count",2),200,40);
         var all=service.overview(null,null,null,null);
         var totals=(Map<?,?>)all.get("totals");
         assertThat(((Number)totals.get("calls")).longValue()).isEqualTo(3);

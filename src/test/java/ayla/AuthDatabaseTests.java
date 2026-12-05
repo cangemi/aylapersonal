@@ -26,7 +26,7 @@ import ayla.whatsapp.WhatsappGateway;
 
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties={"ayla.chat.owner-id=auth-owner","ayla.auth.setup-key=setup-test-key-0123456789-0123456789",
-        "ayla.whatsapp.api-key=whatsapp-test-key-0123456789-0123456789","ayla.finance.bridge-key=hermes-test-key-0123456789-0123456789"})
+        "ayla.whatsapp.api-key=whatsapp-test-key-0123456789-0123456789"})
 class AuthDatabaseTests {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate jdbc;
@@ -66,8 +66,8 @@ class AuthDatabaseTests {
         assertThat(jdbc.queryForObject("select count(*) from chat_conversations where user_id=?",Long.class,user.id())).isEqualTo(1);
         api.perform(get("/api/v1/auth/me").header("Authorization","Bearer "+token.accessToken())).andExpect(status().isUnauthorized());
         api.perform(post("/api/v1/auth/refresh").contentType("application/json").content(json.writeValueAsString(Map.of("refreshToken",token.refreshToken())))).andExpect(status().isUnauthorized());
-        api.perform(post("/internal/hermes/finance/list").header("Authorization","Bearer hermes-test-key-0123456789-0123456789").header("X-Ayla-Session",conversation.sessionId())
-                .contentType("application/json").content("{}")).andExpect(status().isForbidden());
+        assertThatThrownBy(()->auth.requireActiveAgentSession(user.id(),conversation.sessionId()))
+                .isInstanceOfSatisfying(AuthException.class,e->assertThat(e.status()).isEqualTo(403));
         api.perform(patch("/api/v1/auth/users/"+admin.user().id()+"/status").header("Authorization","Bearer "+admin.accessToken()).contentType("application/json").content("{\"enabled\":false}"))
                 .andExpect(status().isForbidden());
         api.perform(patch("/api/v1/auth/users/"+user.id()+"/status").header("Authorization","Bearer "+admin.accessToken()).contentType("application/json").content("{\"enabled\":true}"))
@@ -221,7 +221,7 @@ class AuthDatabaseTests {
     }
     @Test void protectsEveryPersonalRouteAndPreservesOwnerDataWhileSeparatingNewUsers() throws Exception {
         for(String route:List.of("/api/v1/finance/entries","/api/v1/memories","/api/v1/pantry/items","/api/v1/shopping-list/items",
-                "/api/v1/conversations","/api/v1/hermes/configuration","/api/v1/hermes/voice","/api/v1/whatsapp/status","/api/v1/auth/me"))
+                "/api/v1/conversations","/api/v1/me/agent/configuration","/api/v1/me/agent/voice","/api/v1/whatsapp/status","/api/v1/auth/me"))
             api.perform(get(route)).andExpect(status().isUnauthorized());
         api.perform(post("/api/v1/chat").contentType("application/json").content("{\"message\":\"Oi\"}")).andExpect(status().isUnauthorized());
         api.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
@@ -239,8 +239,8 @@ class AuthDatabaseTests {
                 .content(json.writeValueAsString(Map.of("username","alice","password",password)))).andExpect(status().isOk());
         var other=login("alice",password);
         api.perform(get("/api/v1/finance/entries/"+entry.id()).header("Authorization","Bearer "+other.accessToken())).andExpect(status().isNotFound());
-        for(String route:List.of("/api/v1/hermes/configuration","/api/v1/hermes/voice"))
-            api.perform(get(route).header("Authorization","Bearer "+other.accessToken())).andExpect(status().isForbidden());
+        for(String route:List.of("/api/v1/me/agent/configuration","/api/v1/me/agent/voice"))
+            api.perform(get(route).header("Authorization","Bearer "+other.accessToken())).andExpect(status().isOk());
         api.perform(get("/api/v1/memories").header("Authorization","Bearer "+other.accessToken())).andExpect(status().isOk()).andExpect(content().json("[]"));
         api.perform(get("/api/v1/finance/entries").cookie(new jakarta.servlet.http.Cookie("accessToken",token.accessToken()))).andExpect(status().isUnauthorized());
     }
@@ -272,14 +272,11 @@ class AuthDatabaseTests {
     @Test void keepsInternalKeysScopedAndSupportsPasswordChangesAndPersistentLoginLimits() throws Exception {
         var token=owner();
         var conversation=conversations.newConversation("auth-owner","Ponte interna");
-        String hermes="Bearer hermes-test-key-0123456789-0123456789",whatsapp="Bearer whatsapp-test-key-0123456789-0123456789";
-        api.perform(post("/internal/hermes/finance/list").header("Authorization",hermes).header("X-Ayla-Session",conversation.sessionId()).contentType("application/json").content("{}"))
-                .andExpect(status().isOk());
-        api.perform(post("/internal/hermes/finance/list").header("Authorization","Bearer "+token.accessToken()).header("X-Ayla-Session",conversation.sessionId()).contentType("application/json").content("{}"))
-                .andExpect(status().isUnauthorized());
-        for(String key:List.of(hermes,whatsapp))api.perform(get("/api/v1/finance/entries").header("Authorization",key)).andExpect(status().isUnauthorized());
-        api.perform(post("/internal/hermes/memory/search").header("Authorization",hermes).header("X-Ayla-Session","unknown").contentType("application/json").content("{\"query\":\"cachorro\"}"))
-                .andExpect(status().isForbidden());
+        String whatsapp="Bearer whatsapp-test-key-0123456789-0123456789";
+        auth.requireActiveAgentSession("auth-owner",conversation.sessionId());
+        assertThatThrownBy(()->auth.requireActiveAgentSession("auth-owner","unknown"))
+                .isInstanceOfSatisfying(AuthException.class,e->assertThat(e.status()).isEqualTo(403));
+        api.perform(get("/api/v1/finance/entries").header("Authorization",whatsapp)).andExpect(status().isUnauthorized());
         String instance="auth-test-"+UUID.randomUUID();UUID contact=UUID.randomUUID();
         jdbc.update("insert into whatsapp_instances(id,owner_user_id) values (?,?)",instance,"auth-owner");
         jdbc.update("insert into whatsapp_chats(id,instance_id,chat_id,display_name) values (?,?,?,?)",contact,instance,"5511999999999@c.us","Teste");

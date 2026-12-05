@@ -112,7 +112,7 @@ public class PortfolioService {
     public View create(String user,Input input,String requestKey) {
         validate(input);
         if(requestKey!=null&&!requestKey.matches("[A-Za-z0-9_.:-]{1,160}"))throw error(400,"Idempotency-Key inválida.");
-        users.ensureUser(user,user.equals(identity.ownerId())?"default":null);
+        users.ensureUser(user);
         // Serialize the account limit as well as concurrent portfolio changes.
         jdbc.queryForList("select user_id from chat_users where user_id=? for update",user);
         String fingerprint=fingerprint(input);

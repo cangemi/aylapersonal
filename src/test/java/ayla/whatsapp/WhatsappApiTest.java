@@ -4,7 +4,7 @@ import ayla.chat.controller.ChatController;
 import ayla.chat.service.ChatService;
 import ayla.chat.session.ChatIdentity;
 import ayla.chat.dto.*;
-import ayla.hermes.HermesExceptionHandler;
+import ayla.localmodel.LocalModelExceptionHandler;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -13,6 +13,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class WhatsappApiTest {
+    @Test void testGroupCreationErrorsAreReturnedToTheAuthenticatedDialog() throws Exception {
+        var gateway=mock(WhatsappGateway.class);
+        when(gateway.post("/personal-chat/test","alice"))
+                .thenThrow(new WhatsappException(503,"Não consegui preparar o Ayla-teste."));
+        var api=MockMvcBuilders.standaloneSetup(new MyWhatsappController(gateway,new ChatIdentity("owner")))
+                .setControllerAdvice(new WhatsappExceptionHandler()).build();
+        api.perform(post("/api/v1/me/whatsapp/personal-chat/test").principal(()->"alice"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.response").value("Não consegui preparar o Ayla-teste."))
+                .andExpect(jsonPath("$.provider").value("whatsapp"));
+        verify(gateway,never()).post("/personal-chat","alice");
+    }
+
     @Test void connectionModesAndBothQrSessionsAreScopedToTheAuthenticatedUser() throws Exception {
         var gateway=mock(WhatsappGateway.class);
         when(gateway.write("PUT","/configuration",Map.of("mode","dedicated"),"alice")).thenReturn(Map.of("mode","dedicated","ready",false));
@@ -65,7 +78,7 @@ class WhatsappApiTest {
         when(gateway.get("/qr","owner")).thenReturn(Map.of("qrImageDataUrl","data:image/png;base64,test"));
         when(gateway.get("/qr","other")).thenReturn(Map.of("qrImageDataUrl","data:image/png;base64,other"));
         var api=MockMvcBuilders.standaloneSetup(new WhatsappController(gateway,new ChatIdentity("owner")))
-            .setControllerAdvice(new WhatsappExceptionHandler(),new HermesExceptionHandler()).build();
+            .setControllerAdvice(new WhatsappExceptionHandler(),new LocalModelExceptionHandler()).build();
         api.perform(get("/api/v1/whatsapp/qr").principal(()->"other")).andExpect(status().isOk()).andExpect(jsonPath("$.qrImageDataUrl").value("data:image/png;base64,other"));
         verify(gateway).get("/qr","other");
         verify(gateway,never()).get("/qr");

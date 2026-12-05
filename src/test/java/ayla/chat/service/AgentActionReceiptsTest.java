@@ -27,6 +27,27 @@ class AgentActionReceiptsTest {
         assertThat(AgentActionReceipts.mutation("investment","portfolio")).isFalse();
         assertThat(AgentActionReceipts.mutation("calendar","plan")).isFalse();
     }
+    @Test void nudgeGateOpensForRealDataRequestsAndStaysClosedInCasualTalk(){
+        for(String request:List.of(
+                "quais foram meus gastos hj?",
+                "qual meu orcamento esse mes?",
+                "sim, me diga quanto eu tenho no meu financeiro",
+                "quais meus compromissos amanha?",
+                "como ta minha lista de compras?",
+                "leite 10,00",
+                "gastei 10",
+                "gastei 1 banana",
+                "me adiciona leite na lista de compras",
+                "apaga o gasto do acai de ontem"))
+            assertThat(AgentActionReceipts.requiresTool(request)).as(request).isTrue();
+        for(String casual:List.of(
+                "oi ayla, tudo bem?",
+                "ta bom, depois eu vejo",
+                "gastei um cafe hoje",
+                "adorei a foto do gato",
+                "qual seu nome?"))
+            assertThat(AgentActionReceipts.requiresTool(casual)).as(casual).isFalse();
+    }
     @Test void ordinaryConversationDoesNotQueryReceiptsOrConsumeExtraInference(){
         var jdbc=mock(JdbcTemplate.class);var receipts=new AgentActionReceipts(jdbc);
         assertThat(receipts.missingDomains("alice",UUID.randomUUID(),"Oi!", "Oi! Como você está?")).isEmpty();

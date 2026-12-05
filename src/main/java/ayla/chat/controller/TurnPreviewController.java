@@ -7,49 +7,88 @@ import ayla.chat.dto.TurnPreview;
 import ayla.chat.service.LocalTurnRouter;
 import ayla.chat.service.SpontaneousVoice;
 import ayla.chat.service.VoiceReplyText;
-import ayla.hermes.HermesMediaService;
+import ayla.voice.LocalMediaService;
+import ayla.localmodel.LocalModelException;
+import ayla.voice.VoiceEmotion;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import tools.jackson.databind.json.JsonMapper;
 
 @RestController
 @RequestMapping("/api/v1/chat")
-@Tag(name = "Chat", description = "Converse com a Ayla e solicite pesquisas na internet.")
+@Tag(name = "Chat", description = "Converse com a Ayla e use suas ferramentas.")
 public class TurnPreviewController {
+    public static final String AUTHORIZED_STREAM = TurnPreviewController.class.getName() + ".authorizedStream";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ayla.chat.session.ChatIdentity identity;
     private final ayla.chat.session.ConversationService conversations;
-    private final HermesMediaService media;
-    private final LocalTurnRouter router;
-    private final ayla.chat.session.ConversationContext context;
-    private final ayla.chat.session.ProactiveMessageService proactive;
-
+    private final LocalMediaService media;
     public TurnPreviewController(ayla.chat.session.ChatIdentity identity,
-                                 ayla.chat.session.ConversationService conversations,
-                                 HermesMediaService media,
-                                 LocalTurnRouter router,
-                                 ayla.chat.session.ConversationContext context,
-                                 ayla.chat.session.ProactiveMessageService proactive) {
+                                 ayla.chat.session.ConversationService conversations, LocalMediaService media) {
         this.identity = identity;
         this.conversations = conversations;
         this.media = media;
-        this.router = router;
-        this.context = context;
-        this.proactive = proactive;
     }
 
     @PostMapping("/turn-preview")
     @Operation(summary = "Tenta responder sem ferramentas no modelo local",
             description = "Papo comum é respondido na hora pelo modelo local; pedidos com ferramentas devolvem uma frase de espera contextual e seguem pela fila normal.")
     public TurnPreview preview(@Valid @RequestBody ChatRequest request,
-                               @Parameter(hidden = true) java.security.Principal principal) {
+                               @Parameter(hidden = true) java.security.Principal principal,
+                               @RequestParam(name = "deferSpeech", defaultValue = "false") boolean deferSpeech) {
+        return prepare(request, identity.resolve(principal), null);
+    }
+
+    @PostMapping(path="/voice-stream", produces="application/x-ndjson")
+    public ResponseEntity<StreamingResponseBody> stream(@Valid @RequestBody ChatRequest request,
+                                                         java.security.Principal principal,
+                                                         HttpServletRequest servletRequest) {
         String user = identity.resolve(principal);
+        if (!Boolean.TRUE.equals(request.liveVoice())) throw new LocalModelException(400,"Ative a conversa por voz.");
+        servletRequest.setAttribute(AUTHORIZED_STREAM, Boolean.TRUE);
+        StreamingResponseBody body = output -> {
+            try {
+                var preview = prepare(request, user, text -> write(output, Map.of("transcript",text)));
+                write(output, Map.of("preview", preview));
+            } catch (UncheckedIOException disconnected) {
+                // The microphone session was closed while this response was being read.
+            } catch (LocalModelException failure) {
+                write(output, Map.of("status", failure.status(), "error", failure.getMessage()));
+            }
+        };
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).header("X-Accel-Buffering","no")
+                .header("Cache-Control","no-store").body(body);
+    }
+
+    private static void write(OutputStream output, Object event) {
+        try {
+            output.write(JSON.writeValueAsBytes(event));
+            output.write('\n');
+            output.flush();
+        } catch (IOException disconnected) {
+            throw new UncheckedIOException(disconnected);
+        }
+    }
+
+    private TurnPreview prepare(ChatRequest request, String user, Consumer<String> transcribed) {
         ayla.monitoring.MonitoringContext.user(user);
         boolean live = Boolean.TRUE.equals(request.liveVoice());
         var selected = conversations.resolve(user, request.conversationId(), request.sessionId());
@@ -57,48 +96,10 @@ public class TurnPreviewController {
         if (live) {
             if (media == null || request.audios() == null || request.audios().size() != 1)
                 return fallback(selected.conversationId(), null);
-            transcript = media.transcribeVoiceTurn(selected.profile(), request.audios().getFirst());
+            transcript = media.transcribeVoiceTurn(request.audios().getFirst());
+            if (transcribed != null) transcribed.accept(transcript);
         }
-        boolean bypass = Boolean.TRUE.equals(request.searchRequired())
-                || Boolean.TRUE.equals(request.audioReply())
-                || request.images() != null && !request.images().isEmpty()
-                || request.documents() != null && !request.documents().isEmpty()
-                || !live && request.audios() != null && !request.audios().isEmpty();
-        if (bypass) return fallback(selected.conversationId(), transcript);
-        String message = live ? transcript : request.message();
-        var decision = router.decide(user, selected.conversationId(), message, live,
-                Boolean.TRUE.equals(request.interruptedVoice()));
-        if (!decision.reply())
-            return new TurnPreview(false, selected.conversationId().toString(), transcript, decision.hold(),
-                    null, null, null, null);
-        String content = decision.text().strip();
-        boolean amused = live && content.startsWith(SpontaneousVoice.CHUCKLE)
-                && SpontaneousVoice.lighthearted(message, SpontaneousVoice.clean(content));
-        content = SpontaneousVoice.clean(content);
-        if (content.isBlank())
-            return new TurnPreview(false, selected.conversationId().toString(), transcript,
-                    LocalTurnRouter.holdFor(message), null, null, null, null);
-        var voiceText = VoiceReplyText.split(content);
-        content = VoiceReplyText.clean(content);
-        archive(user, selected.conversationId(), message, content);
-        if (live) {
-            String spoken = amused ? "Ha, ha! " + voiceText.speech() : voiceText.speech();
-            ChatAudio audio = media == null ? null : media.speak(selected.profile(), spoken);
-            return new TurnPreview(true, selected.conversationId().toString(), transcript, null, content,
-                    audio, voiceText.supplement(), new ChatResponse.VoiceTurn(transcript, voiceText.speech(), amused));
-        }
-        String response = content + (voiceText.supplement() == null ? "" : "\n\n" + voiceText.supplement());
-        return new TurnPreview(true, selected.conversationId().toString(), null, null, response, null, null, null);
-    }
-
-    private void archive(String user, UUID conversation, String message, String content) {
-        if (context != null) try {
-            context.rememberTurn(user, conversation, message, content);
-        } catch (RuntimeException failure) {
-            LoggerFactory.getLogger(getClass()).warn("Contexto do turno local não foi arquivado. tipo={}", failure.getClass().getSimpleName());
-        }
-        if (proactive != null) proactive.recordLocalTurn(user, conversation, message, content);
-        router.rememberLocal(conversation, message, content);
+        return fallback(selected.conversationId(), transcript);
     }
 
     private static TurnPreview fallback(UUID conversation, String transcript) {

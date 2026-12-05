@@ -6,6 +6,10 @@ As imagens locais compõem a identidade visual: `public/ayla-192.png` no logo, `
 
 Em telas até 900 px, o menu vira uma gaveta com fechamento por botão/Escape, foco contido e rolagem própria. Tabelas viram cartões com todos os campos; controles têm área mínima de toque de 44 px e inputs usam 16 px para evitar zoom automático no iOS. O chat acompanha o Visual Viewport e áreas seguras. Os testes de navegador cobrem 320, 390, 768 e 844 px, incluindo orientação horizontal e altura reduzida para simular teclado. São verificações em Chrome, não testes físicos em aparelhos iOS/Android.
 
+## Provedor do chat por conta
+
+O chat usa o Ollama local em todas as contas. **Configurações → Inteligência e personalidade** mostra o modelo configurado no servidor e permite remover uma chave de API salva por uma versão anterior.
+
 ## Abrir pelo Docker
 
 Na raiz do projeto Java:
@@ -42,7 +46,7 @@ npm ci
 npm run dev
 ```
 
-Abra **http://localhost:5173**. O proxy de desenvolvimento encaminha `/api` para `http://localhost:8080`. Para alterar o destino, copie `.env.example` para `.env.local` e configure `AYLA_API_URL`. Nenhuma chave interna do Hermes/WhatsApp deve ser colocada no frontend.
+Abra **http://localhost:5173**. O proxy de desenvolvimento encaminha `/api` para `http://localhost:8080`. Para alterar o destino, copie `.env.example` para `.env.local` e configure `AYLA_API_URL`. Nenhuma chave interna do WhatsApp deve ser colocada no frontend.
 
 ```powershell
 npm run build
@@ -62,7 +66,7 @@ O build gera `dist/`. Em outra hospedagem, configure fallback das rotas Vue para
 | Despensa | CRUD, validade, mínimo, busca, filtro de estoque baixo, consumo e reposição |
 | Compras | CRUD de pendentes, histórico, compra com reposição opcional, sugestões a partir da despensa |
 | Memórias | Consulta, busca e exclusão das lembranças persistidas |
-| Conexões | Abas WhatsApp e Hermes; QR por número solicitado, autorização Nous guiada, reconexão e acesso ao portal de planos |
+| Conexões | Configuração do WhatsApp, QR por número e reconexão |
 | Configurações | Senha, recuperação, encerrar sessões; proprietário também ajusta voz/prévia, modelo gratuito, instruções e cria usuários |
 
 Valores financeiros são digitados em reais com vírgula e convertidos usando inteiros/BigInt para `amountCents`, sem multiplicação em ponto flutuante. A interface envia a versão atual nas edições/exclusões e chaves de idempotência nos endpoints compatíveis. Uma resposta 502 não dispara repetição automática de uma escrita. Um 401 pode renovar o token e repetir a requisição que foi rejeitada antes de chegar ao controller.
@@ -71,12 +75,12 @@ Access/refresh tokens ficam em `localStorage`, com login persistente no aparelho
 
 ## Limites atuais do backend
 
-- `GET /api/v1/conversations/{id}/messages?limit=100&offset=0` retorna mensagens da sessão Hermes pertencente ao usuário. A página vem em ordem cronológica; `hasMore` e `nextOffset` permitem carregar páginas anteriores. O frontend busca o histórico ao abrir/trocar de conversa e permite atualização manual, inclusive de conversas do WhatsApp. Recarregar a página não perde a exibição. Não há atualização em tempo real. Conversas ainda sem primeiro envio retornam lista vazia.
+- `GET /api/v1/conversations/{id}/messages?limit=100&offset=0` retorna mensagens locais da conversa do usuário. A página vem em ordem cronológica; `hasMore` e `nextOffset` permitem carregar páginas anteriores. O frontend busca o histórico ao abrir/trocar de conversa e permite atualização manual, inclusive de conversas do WhatsApp. Recarregar a página não perde a exibição. Não há atualização em tempo real. Conversas ainda sem primeiro envio retornam lista vazia.
 - Ferramentas, raciocínio e mensagens internas ficam fora do histórico público. Anexos antigos podem ter somente uma indicação ou o texto da análise/transcrição; arquivos temporários apagados e áudios sintetizados não são recriados. Rotacionar uma sessão para isolar contexto não mescla novamente a sessão antiga arquivada.
 - A API de memórias retorna até 200 registros ou busca por relevância; a criação ocorre nas ferramentas da Ayla.
-- Em Configurações → Usuários, o superadministrador cadastra, lista e busca contas, e redefine senhas. A redefinição encerra as sessões somente da conta escolhida. O chat de outro usuário depende da configuração de um perfil Hermes isolado no backend.
+- Em Configurações → Usuários, o superadministrador cadastra, lista e busca contas, e redefine senhas. A redefinição encerra as sessões somente da conta escolhida. A conta pode conversar depois do cadastro e da configuração inicial.
 - Não há transmissão de resposta em tempo real; aparece um indicador enquanto o endpoint de chat conclui.
-- A prévia de voz usa os parâmetros do formulário sem salvá-los no Java ou no Hermes. Somente **Salvar voz** altera a configuração usada pela Ayla. Microfone requer localhost ou HTTPS e permissão do navegador. Gravação limitada a dois minutos e aos tamanhos aceitos pela API.
+- A prévia de voz usa os parâmetros do formulário sem salvá-los no Java. Somente **Salvar voz** altera a configuração usada pela Ayla. Microfone requer localhost ou HTTPS e permissão do navegador. Gravação limitada a dois minutos e aos tamanhos aceitos pela API.
 - Na conversa por voz, a captação encerra o trecho após uma pausa e envia o áudio para transcrição local. A Ayla usa as ferramentas do chat e responde com a voz, velocidade e tom salvos na conta. Uma frase curta pode sinalizar espera. Novas falas entram na fila da mesma conversa sem cancelar pedidos anteriores; respostas interrompidas podem ser retomadas, e a Ayla recebe o aviso de que talvez não tenham sido ouvidas. Por padrão, use **Interromper** para evitar que o alto-falante seja confundido com o microfone; a opção de interromper falando é indicada para uso com fones. A síntese e a reprodução dependem do serviço de voz e das permissões do navegador, e falhas são exibidas na tela.
 - Anexos ficam somente na memória enquanto são enviados. O backend mantém seus limites e valida o conteúdo real dos arquivos.
 

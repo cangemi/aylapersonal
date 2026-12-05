@@ -1,7 +1,7 @@
 package ayla.calendar;
 
 import static ayla.calendar.CalendarData.*;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import java.time.*;
 import java.util.*;
 import java.sql.Timestamp;
@@ -254,5 +254,5 @@ public class CalendarService {
     public void read(String user,UUID id){jdbc.update("update calendar_reminders r set read_at=coalesce(read_at,now()) from calendar_events e where r.event_id=e.id and e.user_id=? and r.id=?",user,id);}
     static String array(List<Integer> values){return "{"+String.join(",",values.stream().map(String::valueOf).toList())+"}";}
     static String hash(String value){try{return HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
-    static HermesException error(int status,String message){return new HermesException(status,message);}
+    static LocalModelException error(int status,String message){return new LocalModelException(status,message);}
 }

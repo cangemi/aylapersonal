@@ -181,6 +181,11 @@ jobs:
 
           cp -a docker deployment/
           cp -a scripts deployment/
+          # local-audio/Dockerfile uses this file as a BuildKit additional context.
+          # Keep it in the remote package because the Oracle host does not have
+          # the repository checkout used by this runner.
+          mkdir -p deployment/frontend/public
+          cp frontend/public/ayla-chuckle.mp3 deployment/frontend/public/
 
           tar -czf ayla-deploy.tar.gz -C deployment .
 
@@ -228,6 +233,18 @@ jobs:
           echo "Extracting deployment package..."
           tar -xzf /tmp/ayla-deploy.tar.gz -C /opt/ayla
           rm -f /tmp/ayla-deploy.tar.gz
+
+          if [[ ! -f frontend/public/ayla-chuckle.mp3 ]]; then
+            echo "ERROR: deployment package is missing frontend/public/ayla-chuckle.mp3"
+            exit 1
+          fi
+
+          echo "Preparing Oracle Free resource limits..."
+          if ! sudo -n bash scripts/Prepare-Oracle-Free.sh; then
+            echo "ERROR: Oracle Free resource limits could not be prepared."
+            echo "Grant passwordless sudo for the deployment user or run scripts/Prepare-Oracle-Free.sh once on the host."
+            exit 1
+          fi
 
           export AYLA_IMAGE_TAG="$TAG"
           export COMPOSE_PROJECT_NAME=ayla
@@ -433,65 +450,14 @@ jobs:
 
           echo "WhatsApp healthy."
 
-          # PHASE 4: HERMES (bind-mounted plugin changes do not trigger Compose recreation)
+          # PHASE 4: LOCAL INFERENCE AND AUDIO
 
-          echo "Recreating Hermes to synchronize managed plugins and SOUL.md..."
-
-          compose up \
-            -d \
-            --no-build \
-            --no-deps \
-            --force-recreate \
-            hermes
-
-          echo "Waiting for Hermes healthcheck..."
-          HERMES_READY=false
-          for i in $(seq 1 60); do
-            STATUS="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' ayla-hermes)"
-            if [[ "$STATUS" == "healthy" ]]; then
-              HERMES_READY=true
-              break
-            fi
-            if [[ "$STATUS" == "unhealthy" ]]; then
-              echo "Hermes is unhealthy (attempt $i/60)."
-            fi
-            sleep 3
-          done
-
-          if [[ "$HERMES_READY" != "true" ]]; then
-            echo "ERROR: Hermes healthcheck timeout."
-            compose logs --tail 150 hermes
-            exit 1
+          compose build local-audio
+          compose up -d --no-deps ollama local-audio
+          if [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' ayla-hermes 2>/dev/null || true)" == "hermes" ]]; then
+            docker stop ayla-hermes
+            docker rm ayla-hermes
           fi
-
-          echo "Validating Hermes managed plugin synchronization..."
-          for plugin in ayla-finance ayla-research ayla-provider-monitor; do
-            for filename in __init__.py plugin.yaml; do
-              source="docker/hermes/plugins/$plugin/$filename"
-              if [[ ! -f "$source" ]]; then
-                echo "ERROR: Missing managed plugin source: $source"
-                exit 1
-              fi
-              expected="$(sha256sum "$source" | awk '{print $1}')"
-              count=0
-              while IFS= read -r -d '' installed; do
-                actual="$(docker exec ayla-hermes sha256sum "$installed" | awk '{print $1}')"
-                if [[ "$actual" != "$expected" ]]; then
-                  echo "ERROR: Outdated Hermes plugin: $installed"
-                  exit 1
-                fi
-                count=$((count + 1))
-              done < <(docker exec ayla-hermes find /opt/data/plugins /opt/data/profiles \
-                -path "*/plugins/$plugin/$filename" -type f -print0)
-              if [[ "$count" -eq 0 ]]; then
-                echo "ERROR: No installed copies found for $plugin/$filename"
-                exit 1
-              fi
-              echo "Verified $plugin/$filename ($count copies)."
-            done
-          done
-
-          echo "Hermes healthy and plugins synchronized."
 
           # PHASE 5: REMAINING SERVICES
 

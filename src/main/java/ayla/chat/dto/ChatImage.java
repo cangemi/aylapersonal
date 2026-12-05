@@ -1,7 +1,7 @@
 package ayla.chat.dto;
 
 import java.util.*;
-import ayla.hermes.HermesException;
+import ayla.localmodel.LocalModelException;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 public record ChatImage(
@@ -31,7 +31,7 @@ public record ChatImage(
     public Map<String,Object> contentPart() {
         return Map.of("type","image_url","image_url",Map.of("url","data:"+mimeType+";base64,"+data));
     }
-    private static HermesException invalid() { return new HermesException(400,"Envie até 3 imagens JPEG, PNG ou WebP, de até 4 MB cada e 6 MB no total."); }
+    private static LocalModelException invalid() { return new LocalModelException(400,"Envie até 3 imagens JPEG, PNG ou WebP, de até 4 MB cada e 6 MB no total."); }
     @Override public String toString() { return "ChatImage[mimeType="+mimeType+", data=[omitida]]"; }
 }
 

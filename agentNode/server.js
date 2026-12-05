@@ -45,6 +45,7 @@ function createApp({ manager, repository, registry, apiKey }) {
     app.post('/restart', scoped(async ({ manager }, req, res) => res.status(202).json(await manager.restart())));
     app.post('/logout', scoped(async ({ manager }, req, res) => res.json(await manager.logout())));
     app.post('/personal-chat', scoped(async ({ manager }, req, res) => res.json(await manager.createPersonalChat())));
+    app.post('/personal-chat/test', scoped(async ({ manager }, req, res) => res.json(await manager.createPersonalChat(true))));
     app.post('/internal/conversations/:id/:action', (req,res,next)=>{
         if(!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(req.params.id)||!['removal-check','remove-personal-group'].includes(req.params.action))
             return next(Object.assign(new Error('Operação inválida'),{status:400}));

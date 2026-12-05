@@ -13,46 +13,60 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  hermes:
-    image: nousresearch/hermes-agent@sha256:7a69201726bc64db2072a1371557137c23312d29705cda2b8ea2a0214a50a4cf
-    container_name: ayla-hermes
+  local-audio:
+    build:
+      context: ./docker/local-audio
+      additional_contexts:
+        voice-assets: ./frontend/public
     restart: unless-stopped
-    entrypoint: ["/opt/hermes/.venv/bin/python", "/opt/ayla/bootstrap.py"]
+    init: true
     environment:
-      API_SERVER_ENABLED: "true"
-      API_SERVER_HOST: "0.0.0.0"
-      API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Defina HERMES_API_SERVER_KEY no arquivo .env}
-      HERMES_HOME: /opt/data
-      AYLA_JAVA_BASE_URL: ${AYLA_JAVA_BASE_URL:-http://host.docker.internal:8080}
-      AYLA_FINANCE_BRIDGE_KEY: ${AYLA_FINANCE_BRIDGE_KEY:?Defina AYLA_FINANCE_BRIDGE_KEY no arquivo .env}
-      AYLA_TOOL_SEARCH_MODE: ${AYLA_TOOL_SEARCH_MODE:-on}
-      AYLA_AGENT_MAX_TURNS: ${AYLA_AGENT_MAX_TURNS:-8}
-      AYLA_HISTORY_RECENT_TURNS: ${AYLA_HISTORY_RECENT_TURNS:-6}
-      AYLA_HISTORY_MAX_CHARS: ${AYLA_HISTORY_MAX_CHARS:-24000}
-      AYLA_HISTORY_HANDOFF_CHARS: ${AYLA_HISTORY_HANDOFF_CHARS:-4000}
-      HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_HOST: "0.0.0.0"
-      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_USERNAME:-ayla}
-      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_PASSWORD:?Defina HERMES_DASHBOARD_PASSWORD no arquivo .env}
-      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_SECRET:?Defina HERMES_DASHBOARD_SECRET no arquivo .env}
+      AYLA_AUDIO_OLLAMA_URL: ${AYLA_AUDIO_OLLAMA_URL:-http://ollama:11434}
+      AYLA_LOCAL_AUDIO_MODEL: ${AYLA_LOCAL_AUDIO_MODEL:-lfm3-audio}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
-      - "127.0.0.1:8642:8642"
-      - "127.0.0.1:9119:9119"
+      - "127.0.0.1:${AYLA_LOCAL_AUDIO_HOST_PORT:-8091}:8091"
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    init: true
+    environment:
+      AYLA_LOCAL_MODEL_MODEL: ${AYLA_LOCAL_MODEL_MODEL:-lfm3:1.7b}
+      AYLA_LOCAL_TOOL_MODEL: ${AYLA_LOCAL_TOOL_MODEL:-lfm3:1.7b}
+      AYLA_LOCAL_VISION_MODEL: ${AYLA_LOCAL_VISION_MODEL-lfm3-vl:2b}
+      AYLA_LOCAL_AUDIO_MODEL: ${AYLA_LOCAL_AUDIO_MODEL:-lfm3-audio}
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        ollama serve &
+        server=$$!
+        trap 'kill -TERM "$$server" 2>/dev/null || true' TERM INT
+        (
+          until ollama list >/dev/null 2>&1; do
+            sleep 1
+          done
+          for model in "$$AYLA_LOCAL_TOOL_MODEL" "$$AYLA_LOCAL_MODEL_MODEL" "$$AYLA_LOCAL_AUDIO_MODEL" "$$AYLA_LOCAL_VISION_MODEL"; do
+            [ -n "$$model" ] || continue
+            until ollama show "$$model" >/dev/null 2>&1 || ollama pull "$$model"; do
+              sleep 30
+            done
+          done
+        ) &
+        provisioner=$$!
+        status=0
+        wait "$$server" || status=$$?
+        kill "$$provisioner" 2>/dev/null || true
+        wait "$$server" 2>/dev/null || true
+        exit "$$status"
     volumes:
-      - hermes_data:/opt/data
-      - ./docker/hermes/bootstrap.py:/opt/ayla/bootstrap.py:ro
-      - ./docker/hermes/prepare_voice.py:/opt/ayla/prepare_voice.py:ro
-      - ./docker/hermes/prepare_auth.py:/opt/ayla/prepare_auth.py:ro
-      - ./docker/hermes/SOUL.md:/opt/ayla/SOUL.md:ro
-      - ./docker/hermes/plugins/ayla-research:/opt/ayla/plugins/ayla-research:ro
-      - ./docker/hermes/plugins/ayla-finance:/opt/ayla/plugins/ayla-finance:ro
-      - ./docker/hermes/plugins/ayla-provider-monitor:/opt/ayla/plugins/ayla-provider-monitor:ro
-    healthcheck:
-      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8642/health', timeout=5)"]
-      interval: 20s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
+      - ollama_models:/root/.ollama
+    ports:
+      - "127.0.0.1:${AYLA_OLLAMA_HOST_PORT:-11435}:11434"
 
   whatsapp:
     build: ./agentNode
@@ -66,6 +80,7 @@ services:
       WHATSAPP_HOST: 0.0.0.0
       AYLA_WHATSAPP_PORT: 4000
       WHATSAPP_CLIENT_ID: ayla
+      WHATSAPP_LOCAL_TEST_GROUP: "true"
       AYLA_CHAT_OWNER_ID: ${AYLA_CHAT_OWNER_ID:-local-owner}
       AYLA_WHATSAPP_API_KEY: ${AYLA_WHATSAPP_API_KEY:?Configure AYLA_WHATSAPP_API_KEY}
       WHATSAPP_SESSION_KEY: ${WHATSAPP_SESSION_KEY:?Configure WHATSAPP_SESSION_KEY}
@@ -132,7 +147,7 @@ services:
 volumes:
   whatsapp_auth:
   ayla_frontend_certs:
-  hermes_data:
+  ollama_models:
   postgres_data:
   redis_data:
   rabbitmq_data:

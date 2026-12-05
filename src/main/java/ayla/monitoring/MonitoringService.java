@@ -102,7 +102,7 @@ public class MonitoringService {
                   union all
                   select e.id,e.occurred_at,e.user_id,
                          coalesce(a.display_name,a.username,'Usuário não identificado') as user_name,a.username,e.source,
-                         'ia' as kind,null::varchar as method,'/hermes/chat' as route,
+                         'ia' as kind,null::varchar as method,'/ollama/chat' as route,
                          case when e.purpose='VISION' then 'Analisar imagem com a Ayla' else 'Conversar com a Ayla' end as action,
                          e.status,e.duration_ms,null::varchar as error_type,null::varchar as error_reason,
                          e.request_id as request_key,e.model,e.provider,e.purpose,e.input_tokens,e.output_tokens,e.total_tokens
@@ -116,6 +116,9 @@ public class MonitoringService {
     }
     /** Timeline of one call to the Ayla: received, queued, answered by the AI and delivered. */
     public Map<String,Object> trace(String reference) {
+        return trace(reference,null);
+    }
+    public Map<String,Object> trace(String reference,String viewer) {
         if(reference==null||!reference.matches("[A-Za-z0-9_-]{1,128}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Referência inválida.");
         var ref=Map.of("ref",reference);
@@ -130,7 +133,7 @@ public class MonitoringService {
         var job=jobs.getFirst();
         UUID id=(UUID)job.get("id");
         var ai=jdbc.queryForList("""
-                select e.id,e.occurred_at,e.purpose,e.model,e.provider,e.status,e.duration_ms,e.input_tokens,e.output_tokens,e.total_tokens
+                select e.id,e.occurred_at,e.purpose,e.model,e.provider,e.status,e.duration_ms,e.input_tokens,e.output_tokens,e.total_tokens,e.model_load_ms,e.prompt_ms,e.generation_ms
                 from ai_usage_events e where e.request_id=:id order by e.occurred_at
                 """,Map.of("id",id.toString()));
         var related=new ArrayList<Map<String,Object>>(jdbc.queryForList("""
@@ -152,7 +155,15 @@ public class MonitoringService {
             for(var row:window) if(!ids.contains(row.get("id"))) related.add(row);
             related.sort(Comparator.comparing(o->Objects.toString(o.get("occurred_at"))));
         }
+        boolean showDetails=viewer!=null && viewer.equals(job.get("user_id"));
+        var calls=jdbc.queryForList("""
+                select id,tool_name,started_at,duration_ms,status,
+                    case when :details then payload::text end as payload,
+                    case when :details then response::text end as response
+                from agent_tool_calls where job_id=:id order by id
+                """,Map.of("id",id,"details",showDetails));
         Map<String,Object> result=new LinkedHashMap<>(job);
+        result.put("tool_calls",calls);
         result.put("ai_calls",ai);result.put("related",related);
         result.put("duration_ms",totalDuration(job));
         return result;

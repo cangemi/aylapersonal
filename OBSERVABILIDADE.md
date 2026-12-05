@@ -23,7 +23,7 @@ O frontend inclui o botão do Grafana somente para o superadministrador após re
 
 Ativação local verificada: dashboard com 44 painéis, login obrigatório, coleta de PostgreSQL/Redis/RabbitMQ e CPU/memória da VM Docker, API com métricas autenticadas e bloqueio sem chave. A API foi iniciada em segundo plano com o perfil local; saída do inicializador em `target/ayla-observability-stdout.log` e `target/ayla-observability-stderr.log`. Ao iniciar a API manualmente no futuro, mantenha o argumento de perfil indicado acima. Os testes dos perfis local e VPS foram executados com PostgreSQL temporário e compilação isolada (`-Pisolated-checks`), sem recarregar a API durante os testes.
 
-Implantação inicial para Oracle Ampere A1 Flex, ARM64, 2 OCPUs e 12 GB de RAM. O Compose local permanece separado da implantação na VPS. As imagens Java, Hermes e serviços de observabilidade são multi-arquitetura; não force `platform: linux/amd64` na Ampere.
+Implantação inicial para Oracle Ampere A1 Flex, ARM64, 2 OCPUs e 12 GB de RAM. O Compose local permanece separado da implantação na VPS. As imagens Java, Ollama e serviços de observabilidade são multi-arquitetura; não force `platform: linux/amd64` na Ampere.
 
 ## Arquitetura
 
@@ -32,11 +32,11 @@ flowchart LR
     Browser[Navegador] --> Nginx[Frontend / HTTPS]
     Nginx --> LB[HAProxy]
     WA[WhatsApp Node] --> LB
-    Hermes -->|Ferramentas Java| LB
     LB --> API1[API Java 1]
     LB --> API2[API Java 2]
     API1 & API2 --> PG[(PostgreSQL compartilhado)]
-    API1 & API2 --> Hermes
+    API1 & API2 --> Ollama
+    API1 & API2 --> LocalAudio
     API1 & API2 --> WA
     Prom[Prometheus] -->|Métricas de cada réplica| API1 & API2
     Prom --> Exporters[VPS / containers / banco / Redis / RabbitMQ]
@@ -47,9 +47,9 @@ flowchart LR
 
 O HAProxy usa `leastconn`, descobre as réplicas pelo DNS Docker e verifica `/readyz`. Uma réplica sem banco ou ainda iniciando sai da rotação. O DNS tem até oito slots; não aumente réplicas sem recalcular RAM e conexões. Há até duas tentativas de conexão, com redistribuição, exclusivamente quando a requisição não pôde ser enviada (`conn-failure`). Não há repetição automática de requisições já enviadas, respostas 5xx, respostas vazias ou timeout de resposta: repetir um POST após uma resposta perdida pode duplicar uma ação. Os aliases públicos `/actuator/health` e `/actuator/health/readiness` são encaminhados pelo balanceador para `/readyz`.
 
-Autenticação, sessões, memória e dados pessoais ficam no PostgreSQL. A migração V29 também persiste a autorização OAuth do Hermes: começar o login em uma réplica e consultar em outra funciona, sem sessão fixa no balanceador. Locks consultivos PostgreSQL impedem duas réplicas de executar simultaneamente o mesmo turno de conversa, provisionamento de perfil ou aplicação/síntese de voz do mesmo perfil. Conversas diferentes continuam em paralelo. O conflito retorna 409; capacidade local esgotada retorna 429, sem reenviar automaticamente para a IA. Cada lock usa uma conexão do pool durante a operação; não exige uma transação aberta durante toda a inferência. Não use PgBouncer em modo transaction para essas conexões.
+Autenticação, sessões, memória e dados pessoais ficam no PostgreSQL. Locks consultivos PostgreSQL impedem duas réplicas de executar simultaneamente o mesmo turno de conversa. Conversas diferentes continuam em paralelo. O conflito retorna 409; capacidade local esgotada retorna 429, sem reenviar automaticamente para a IA. Cada lock usa uma conexão do pool durante a operação; não exige uma transação aberta durante toda a inferência. Não use PgBouncer em modo transaction para essas conexões.
 
-O overlay genérico usa duas réplicas de até 1 GiB, três chats ativos e pool de doze conexões por réplica. Para a **Oracle A1 de 2 OCPUs e 12 GB**, use [ORACLE_FREE.md](ORACLE_FREE.md): o overlay adicional reduz cada API para 768 MiB, dois chats e oito conexões, e impõe um teto compartilhado de 1,8 CPU e 10 GiB para toda a stack. Consultas CRUD continuam concorrentes; o Hermes e o provedor podem limitar o processamento de chats. WhatsApp e Hermes permanecem únicos; subir vários clientes para o mesmo WhatsApp pode duplicar respostas. PostgreSQL, balanceador e a própria VPS também continuam pontos únicos de falha. Duas réplicas melhoram disponibilidade de processos, não tolerância à perda da VPS nem a capacidade de CPU física.
+O overlay genérico usa duas réplicas de até 1 GiB, três chats ativos e pool de doze conexões por réplica. Para a **Oracle A1 de 2 OCPUs e 12 GB**, use [ORACLE_FREE.md](ORACLE_FREE.md): o overlay adicional reduz cada API para 768 MiB, dois chats e oito conexões, e impõe um teto compartilhado de 1,8 CPU e 10 GiB para toda a stack. Consultas CRUD continuam concorrentes; o Ollama processa uma inferência por vez. WhatsApp e Ollama permanecem únicos; subir vários clientes para o mesmo WhatsApp pode duplicar respostas. PostgreSQL, balanceador e a própria VPS também continuam pontos únicos de falha. Duas réplicas melhoram disponibilidade de processos, não tolerância à perda da VPS nem a capacidade de CPU física.
 
 ## Subir na VPS
 
@@ -65,9 +65,9 @@ docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml
 docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml ps
 ```
 
-Não execute esse comando sobre o ambiente local esperando preservar o Java iniciado no host: o overlay muda o roteamento para as APIs em container. Na VPS, os serviços internos apontam para `api-gateway:8080`, e ambas as APIs usam o mesmo banco e Hermes. O Flyway coordena as migrações pelo banco. Em atualização, faça backup consistente do PostgreSQL e do volume Hermes antes de aplicar migrações. Não use `down -v` no ambiente real.
+Não execute esse comando sobre o ambiente local esperando preservar o Java iniciado no host: o overlay muda o roteamento para as APIs em container. Na VPS, os serviços internos apontam para `api-gateway:8080`, e ambas as APIs usam o mesmo banco e Ollama. O Flyway coordena as migrações pelo banco. Em atualização, faça backup consistente do PostgreSQL e preserve o volume anterior para consulta ao histórico legado antes de aplicar migrações. Não use `down -v` no ambiente real.
 
-Somente o frontend expõe portas públicas 80/443. A API Java e a porta de gerenciamento 9091 não são publicadas. As portas já existentes de PostgreSQL, Redis, RabbitMQ, WhatsApp e Hermes continuam restritas ao loopback do host. Não abra essas portas nas regras da Oracle. O certificado gerado automaticamente é local/autossinado; para acesso público definitivo configure certificado confiável e domínio. O frontend atual não provisiona certificado público automaticamente.
+Somente o frontend expõe portas públicas 80/443. A API Java e a porta de gerenciamento 9091 não são publicadas. As portas já existentes de PostgreSQL, Redis, RabbitMQ, WhatsApp, Ollama e áudio local continuam restritas ao loopback do host. Não abra essas portas nas regras da Oracle. O certificado gerado automaticamente é local/autossinado; para acesso público definitivo configure certificado confiável e domínio. O frontend atual não provisiona certificado público automaticamente.
 
 ## Abrir o Grafana
 
@@ -93,13 +93,13 @@ O histórico de IA fica retido por **dois meses de calendário**, calculados em 
 
 A migração V30 cria `ai_usage_events` no PostgreSQL compartilhado pelas réplicas. Cada resposta de `/api/sessions/{id}/chat` registra uma chamada, incluindo análise visual e a correção financeira adicional. O registro usa o perfil para identificar o usuário; não grava mensagens, instruções, arquivos, chaves ou credenciais. Falhas HTTP/timeout sem uso retornado são contadas com tokens não informados. Falha no armazenamento da telemetria não interrompe o chat nem causa nova inferência. A contagem começa após ativar essa versão; não há importação do histórico.
 
-São contadores devolvidos pelo Hermes, não uma fatura: chamadas auxiliares internas (como pesquisa/memória), novas tentativas internas do Hermes e áudio podem não constar nessas respostas. Tokens desconhecidos não são estimados nem classificados como uso gratuito. O painel não calcula custo, crédito restante ou limite da conta. Os dias usam `America/Sao_Paulo`; os totais incluem todos os usuários/modelos e cada ranking exibe até 50. Para ativar, reinicie a API para aplicar a migração e recrie o frontend com o build atualizado.
+O painel usa os contadores de tokens retornados pelo Ollama. As métricas por dia usam America/Sao_Paulo.
 
-Se o chat retornar 502 com `O Hermes não concluiu a resposta`, confira a causa no Hermes: uma resposta HTTP recebida pelo Java ainda pode representar um turno não concluído. O bootstrap aplica `docker/hermes/prepare_auth.py` à versão fixada do Hermes para manter o store/lock OAuth Nous em `<perfil>/.ayla-nous-auth`, resolvendo o perfil a cada chamada. Não use um caminho inexistente em `/proc` para impedir compartilhamento: isso também impede a renovação de credenciais. Não use um diretório global gravável: misturaria identidades entre usuários. A adaptação valida a implementação upstream e impede a inicialização caso ela seja incompatível. Após atualizar o arquivo montado e o Compose, recrie somente o serviço `hermes`, preservando o volume; as credenciais existentes em cada perfil continuam intactas. Mudanças na imagem Hermes exigem rever essa adaptação e executar `docker/hermes/tests/test_auth_scope.py`.
+Para erros de inferência, consulte os logs do serviço ollama e confirme que as tags configuradas estão instaladas.
 
-Os erros por usuário e ação continuam no menu Monitoramento da Ayla, exclusivo do superadministrador. No Grafana Explore, Loki permite filtrar logs por serviço/container e buscar `requestId`. Os logs Java JSON incluem correlação de trace quando houver amostragem. Tempo recebe os traces HTTP de entrada e das chamadas Java feitas pelos builders instrumentados para Hermes/WhatsApp. Isso não instrumenta internamente o Python, o navegador do WhatsApp ou cada chamada ao banco; não é uma visão de spans internos desses serviços. Traces são amostrados em 10%, ajustáveis em `TRACE_SAMPLING_PROBABILITY`.
+Os erros por usuário e ação continuam no menu Monitoramento da Ayla, exclusivo do superadministrador. No Grafana Explore, Loki permite filtrar logs por serviço/container e buscar `requestId`. Os logs Java JSON incluem correlação de trace quando houver amostragem. Tempo recebe os traces HTTP de entrada e das chamadas Java feitas pelos builders instrumentados para Ollama/WhatsApp. Isso não instrumenta internamente o Python, o navegador do WhatsApp ou cada chamada ao banco; não é uma visão de spans internos desses serviços. Traces são amostrados em 10%, ajustáveis em `TRACE_SAMPLING_PROBABILITY`.
 
-Os logs HTTP do frontend e HAProxy não gravam URLs, query strings ou corpos. As métricas de saída normalizam IDs de perfil, sessão e conversa. Não são usados usuário, e-mail ou mensagem como labels. Os logs brutos de Hermes/WhatsApp/PostgreSQL não são enviados ao Loki porque podem conter mensagens, QR ou parâmetros; os erros operacionais do WhatsApp já entram pelo endpoint de monitoramento existente. Alloy filtra padrões de credenciais como defesa adicional; não habilite logging DEBUG de corpos no ambiente real. Acesso aos logs locais também deve ser administrativo. O proxy Docker usado pelo Alloy é privado e nega escrita na API Docker.
+Os logs HTTP do frontend e HAProxy não gravam URLs, query strings ou corpos. As métricas de saída normalizam IDs de perfil, sessão e conversa. Não são usados usuário, e-mail ou mensagem como labels. Os logs brutos de Ollama/WhatsApp/PostgreSQL não são enviados ao Loki porque podem conter mensagens, QR ou parâmetros; os erros operacionais do WhatsApp já entram pelo endpoint de monitoramento existente. Alloy filtra padrões de credenciais como defesa adicional; não habilite logging DEBUG de corpos no ambiente real. Acesso aos logs locais também deve ser administrativo. O proxy Docker usado pelo Alloy é privado e nega escrita na API Docker.
 
 Retenção inicial: métricas sete dias/até 4 GB; logs 72 horas; traces 24 horas. Os logs dos serviços principais rodam com 10 MB × três arquivos por container. A retenção temporal do Loki/Tempo não é um limite rígido de disco; acompanhe o volume e o alerta de disco. Os limites de memória são tetos, não reservas, e não eliminam OOM sob cargas ou muitos navegadores WhatsApp. Monitore e ajuste antes de aumentar usuários.
 

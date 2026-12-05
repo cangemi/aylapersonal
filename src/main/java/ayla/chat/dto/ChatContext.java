@@ -15,6 +15,6 @@ public record ChatContext(@Size(max=100) List<@NotNull @Valid Message> messages,
         referenceAudio=Boolean.TRUE.equals(referenceAudio);
         messages=messages==null?List.of():List.copyOf(messages);
         long size=messages.stream().mapToLong(m->m.text()==null?0:m.text().length()).sum()+(quoted==null||quoted.text()==null?0:quoted.text().length());
-        if(size>24000)throw new ayla.hermes.HermesException(400,"O contexto excede 24000 caracteres.");
+        if(size>24000)throw new ayla.localmodel.LocalModelException(400,"O contexto excede 24000 caracteres.");
     }
 }

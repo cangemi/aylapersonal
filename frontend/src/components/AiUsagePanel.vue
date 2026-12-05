@@ -188,7 +188,7 @@ function chartConfig(theme) {
     <div class="panel-heading">
       <div>
         <h2>Uso da IA</h2>
-        <p>Tokens informados pelo Hermes, guardados por dois meses no banco.</p>
+        <p>Tokens informados pelos provedores de IA, guardados por dois meses no banco.</p>
       </div>
       <button class="button secondary" :disabled="loading" @click="load">Atualizar uso</button>
     </div>
@@ -227,7 +227,7 @@ function chartConfig(theme) {
           ><small>Geração informada pelo modelo</small>
         </article>
         <article>
-          <span>Chamadas ao Hermes</span><strong>{{ number(usage.totals.calls) }}</strong
+          <span>Chamadas de IA</span><strong>{{ number(usage.totals.calls) }}</strong
           ><small
             >{{ number(usage.totals.failures) }} não concluídas ·
             {{ number(usage.totals.unreported_calls) }} sem total informado</small
@@ -248,7 +248,7 @@ function chartConfig(theme) {
         label="Tokens por dia, no horário de Brasília"
       />
       <details v-if="usage.inference" class="monitor-breakdown">
-        <summary>Contexto, cache e tentativas internas do Hermes</summary>
+        <summary>Histórico de contexto, cache e tentativas</summary>
         <p>{{ usage.inference.note }}</p>
         <div class="monitor-metrics">
           <article>
@@ -417,7 +417,7 @@ function chartConfig(theme) {
         Histórico dos últimos dois meses, com limpeza automática dos registros mais antigos. Inclui
         chat, análise visual e chamadas extras de correção. Até 50 usuários e 50 modelos por
         ranking; o total inclui todos. Os dias seguem o horário de Brasília. Chamadas auxiliares
-        internas, novas tentativas internas do Hermes, áudio e falhas sem retorno podem não estar
+        internas, áudio e falhas sem retorno podem não estar
         incluídos. Tokens não representam valor cobrado nem saldo do plano gratuito. Mensagens e
         credenciais não são armazenadas neste painel.
       </p>

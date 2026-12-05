@@ -13,7 +13,7 @@ O proprietário também pode redefinir a própria senha; nesse caso, o frontend 
 
 Todos os endpoints de dados pessoais exigem autenticação: chat/conversas, financeiro, memória, despensa, compras, configuração e conexão do WhatsApp. O modo pessoal anônimo foi removido. A identidade vem do token validado pelo servidor, nunca de userId no JSON ou de cabeçalhos escolhidos pelo frontend.
 
-O primeiro cadastro usa exatamente o `AYLA_CHAT_OWNER_ID` existente (padrão `local-owner`), preservando os registros e vínculos atuais. Este login é da API Java; é independente do login Google/Nous e da senha do painel Hermes.
+O primeiro cadastro usa exatamente o `AYLA_CHAT_OWNER_ID` existente (padrão `local-owner`), preservando os registros e vínculos atuais. Este login é da API Java; é independente do login do Google Agenda.
 
 ## Criar seu primeiro acesso
 
@@ -105,8 +105,8 @@ A senha pendente fica no banco somente como hash BCrypt. A mensagem de recupera�
 
 ## Usuários e permissões
 
-- O proprietário tem papel `OWNER`; administra usuários e configurações globais. Cada conta configura seu próprio perfil Hermes, voz e conexão WhatsApp pelos endpoints pessoais; a identidade autenticada determina a conta utilizada.
-- Usuários adicionais têm `USER`, ID próprio e dados isolados. Não acessam configuração global nem os dados do proprietário. O chat de um novo usuário exige um perfil Hermes isolado, conforme [HERMES.md](HERMES.md); não há fallback para o perfil pessoal.
+- O proprietário tem papel `OWNER`; administra usuários e configurações globais. Cada conta configura a própria voz, personalidade e conexão WhatsApp pelos endpoints pessoais; a identidade autenticada determina a conta utilizada.
+- Usuários adicionais têm `USER`, ID próprio e dados isolados. Não acessam configuração global nem os dados do proprietário. O Java vincula a conversa e as ferramentas à conta autenticada.
 - Dados do usuário são filtrados pelo ID autenticado. O login pode ser um nome ou e-mail; o ID usado no banco permanece estável.
 - Sem token, token expirado ou token inválido: 401. Sem permissão: 403. Registro de outro usuário: 404. Requisição inválida: 400.
 
@@ -114,7 +114,7 @@ A senha pendente fica no banco somente como hash BCrypt. A mensagem de recupera�
 
 Em Configurações → Usuários, o superadministrador pode inativar, reativar ou excluir uma conta. `PATCH /api/v1/auth/users/{id}/status` recebe `{"enabled": false}` para inativar e `true` para reativar. A conta principal não pode ser inativada nem excluída.
 
-A inativação preserva os dados, revoga as sessões e senhas de recuperação pendentes e solicita a desconexão do WhatsApp. Mesmo se a desconexão falhar, a ponte Java e o processamento Node rejeitam a conta inativa. Ferramentas internas do Hermes também exigem uma sessão de conversa pertencente a uma conta ativa. A reativação permite novo login; não restaura tokens antigos nem reconecta automaticamente o WhatsApp.
+A inativação preserva os dados, revoga as sessões e senhas de recuperação pendentes e solicita a desconexão do WhatsApp. Mesmo se a desconexão falhar, a ponte Java e o processamento Node rejeitam a conta inativa. Ferramentas locais também exigem uma sessão de conversa pertencente a uma conta ativa. A reativação permite novo login; não restaura tokens antigos nem reconecta automaticamente o WhatsApp.
 
 Senhas ficam no PostgreSQL como hashes BCrypt com custo 12 e salt. Access e refresh tokens têm 256 bits aleatórios e somente seus hashes SHA-256 são salvos. Há revogação imediata, rotação de refresh e limpeza periódica dos registros expirados. DTOs ocultam senhas/tokens em `toString` e senhas não são serializadas em respostas.
 
@@ -122,7 +122,7 @@ Três falhas consecutivas de senha bloqueiam a conta por 30 minutos. Depois que 
 
 ## Integrações internas e CORS
 
-Hermes continua usando `AYLA_FINANCE_BRIDGE_KEY`, somente em `/internal/hermes/**`, mais a sessão nativa já vinculada ao usuário. WhatsApp continua usando `AYLA_WHATSAPP_API_KEY`, somente em `POST /api/v1/chat` com `X-Ayla-WhatsApp-Chat` e validação do cadastro pelo Java. Essas chaves não permitem consultar dados pelas rotas públicas, criar usuários ou administrar a conexão. Access tokens de usuários também não abrem as pontes internas.
+As ferramentas locais usam a sessão vinculada à conta no Java. O WhatsApp usa `AYLA_WHATSAPP_API_KEY`, somente em `POST /api/v1/chat` com `X-Ayla-WhatsApp-Chat` e validação do cadastro pelo Java. Essas chaves não permitem consultar dados pelas rotas públicas, criar usuários ou administrar a conexão. Access tokens de usuários também não abrem as pontes internas.
 
 Essas credenciais ficam nos servidores, não vão para o frontend e não precisam ser usadas no Swagger. A restrição do WhatsApp ao próprio número continua ativa.
 

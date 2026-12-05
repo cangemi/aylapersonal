@@ -1,12 +1,12 @@
 # WhatsApp da Ayla
 
-O `agentNode` recebe mensagens do WhatsApp e chama `POST /api/v1/chat` da API Java. A API continua usando o Hermes. Somente conversas autorizadas recebem respostas. Respostas por áudio vêm acompanhadas apenas do cabeçalho `-------Ayla--------`; respostas somente em texto não recebem cabeçalho.
+O `agentNode` recebe mensagens do WhatsApp e chama `POST /api/v1/chat` da API Java. A API processa a conversa no Ollama local. Somente conversas autorizadas recebem respostas. Respostas por áudio vêm acompanhadas apenas do cabeçalho `-------Ayla--------`; respostas somente em texto não recebem cabeçalho.
 
 ## Iniciar
 
 ### Conexão opcional e dois modos
 
-O onboarding mantém a etapa WhatsApp e permite **Pular por enquanto**, mesmo se o serviço estiver indisponível. Nome, troca de senha provisória e Hermes continuam obrigatórios; o chat do site funciona sem WhatsApp. O botão de conversar pelo WhatsApp, sem uma configuração pronta, abre um modal com **Cancelar** e **Configurar WhatsApp**.
+O onboarding mantém a etapa WhatsApp e permite **Pular por enquanto**, mesmo se o serviço estiver indisponível. O nome e a troca de senha provisória, quando aplicável, são obrigatórios; o chat do site funciona sem WhatsApp. O botão de conversar pelo WhatsApp, sem uma configuração pronta, abre um modal com **Cancelar** e **Configurar WhatsApp**.
 
 - **Usar meu próprio número** é a opção principal e preserva o grupo pessoal e as respostas pela mesma conta conectada.
 - **Usar um número exclusivo para a Ayla** exige dois pareamentos por QR: a conta do usuário e uma conta diferente para a Ayla. O atendimento só funciona enquanto ambas estão prontas. O botão de conversa autoriza a conversa privada e abre `wa.me` do número da Ayla, para uso pelo WhatsApp do usuário; não cria grupo.
@@ -28,6 +28,8 @@ Na página **Conversar**, o botão **Grupo no WhatsApp** abre esse mesmo fluxo, 
 Antes de reutilizar o grupo, o Node consulta seu estado no WhatsApp. Um grupo confirmado como encerrado ou sem participação é desabilitado no cadastro e substituído; falhas de consulta não autorizam criar outro. Se o WhatsApp criou o grupo mas a biblioteca perdeu a resposta, a recuperação aceita apenas um grupo Ayla ativo, pertencente à conta conectada e confirmado pelo servidor com um participante. Mais de um candidato exige seleção manual. A foto usa a ação nativa `WAWebProfilePicThumbAction.setProfilePic`, após verificar a permissão; a biblioteca antiga espera um campo `status` que a resposta atual de foto já não fornece.
 
 O ID do grupo é persistido em `whatsapp_instances.personal_group_chat_id` (Flyway V24). Novas chamadas reutilizam e reativam esse destino, sem criar outro grupo. Não envia convites nem mensagens para outros números. Depois, abra o WhatsApp e procure o grupo Ayla. A assistente responde pelo número conectado, com o processamento e o contexto já existentes. Os testes não criam grupos reais.
+
+No ambiente local do `compose.yaml`, a página de WhatsApp também oferece **Criar Ayla-teste**. Esse grupo pessoal é a conversa principal de teste e pode ficar ativo junto da principal do dia a dia. A V65 guarda seu destino separado e o agentNode o atende somente quando `WHATSAPP_LOCAL_TEST_GROUP=true`. Use essa variável apenas em desenvolvimento ao executar o agentNode fora do Compose.
 
 Compatibilidade com WhatsApp Web: `groupCreation.js` carrega `WAWebNewGroupFlowLoadable.requireBundle()` antes de `Client.createGroup` quando o módulo `WAWebGroupCreateJob` ainda não está disponível. Sem isso, a biblioteca retorna um erro genérico de criação após reiniciar o navegador (whatsapp-web.js #201920). Os testes unitários verificam carregamento, reutilização e falha explícita do módulo; o diagnóstico no navegador conectado não cria grupos.
 
@@ -153,15 +155,14 @@ Funciona em grupo somente com o dono e na conversa consigo mesmo: habilite com `
 
 ## Imagens e financeiro
 
-Envie fotos nos chats autorizados, com ou sem legenda. A foto e os textos enviados nos cinco segundos seguintes seguem juntos para a API Java e para o Hermes, como conteúdo multimodal; não se usa pesquisa na internet para ler a foto. Imagens antigas não são baixadas e contatos não autorizados não acionam download. Mídias ainda incompletas aguardam o evento de carregamento; falha no download pede reenvio, sem inventar uma análise.
+Envie fotos nos chats autorizados, com ou sem legenda. A foto e os textos enviados nos cinco segundos seguintes seguem juntos para o LFM3-VL via API Java e Ollama; não se usa pesquisa na internet para ler a foto. Imagens antigas não são baixadas e contatos não autorizados não acionam download. Mídias ainda incompletas aguardam o evento de carregamento; falha no download pede reenvio, sem inventar uma análise.
 
-O modelo visual validado é Step 3.7 Flash via Nous, somente quando a gratuidade estiver confirmada no catálogo do Hermes. Ele é usado para o turno com imagens sem alterar a escolha salva para o chat de texto. A configuração auxiliar visual também aponta explicitamente para o modelo gratuito. Se a opção visual gratuita estiver indisponível, a análise falha sem trocar para uma opção paga.
+O LFM3-VL roda no Ollama e entrega a análise textual ao modelo de conversa.
 
 Fotos comuns recebem respostas de acordo com o contexto. Notas/comprovantes de compras pessoais com valor, moeda e descrição legíveis autorizam o registro financeiro usando as ferramentas existentes do Java, em centavos inteiros no PostgreSQL. Total, subtotal, troco e itens não devem virar despesas duplicadas. Várias fotos da mesma nota representam uma compra. Se houver indício de registro anterior, a IA deve consultar o banco. Se a foto estiver ilegível ou houver ambiguidade sobre valor, moeda, titular, direção da transferência ou data, ela deve perguntar o que falta. Pedidos para somente analisar são respeitados. Orçamentos e boletos não pagos não são tratados como gastos já realizados. Compras distintas são tratadas uma por turno.
 
-Limites: até 3 imagens por chamada, 4 MB por imagem e 6 MB no total, nos formatos JPEG, PNG e WebP. Ao exceder o limite acumulado, o Node separa as imagens em chamadas sucessivas. O JSON enviado a `POST /api/v1/chat` aceita `images: [{"mimeType":"image/jpeg","data":"BASE64_PURO"}]`, além de message. URLs e arquivos SVG/PDF não são aceitos nesse campo. Somente a análise em texto entra no histórico da conversa; o financeiro guarda os dados estruturados do lançamento. Os arquivos das imagens são processados em uma sessão temporária do Hermes e removidos após a análise. O Node não grava os bytes nas tabelas de WhatsApp nem os imprime nos logs.
+Limites: até 3 imagens por chamada, 4 MB por imagem e 6 MB no total, nos formatos JPEG, PNG e WebP. Ao exceder o limite acumulado, o Node separa as imagens em chamadas sucessivas. O JSON enviado a `POST /api/v1/chat` aceita `images: [{"mimeType":"image/jpeg","data":"BASE64_PURO"}]`, além de message. URLs e arquivos SVG/PDF não são aceitos nesse campo. Somente a análise em texto entra no histórico da conversa; o financeiro guarda os dados estruturados do lançamento. O processamento visual ocorre dentro do Ollama local. O Node não grava os bytes nas tabelas de WhatsApp nem os imprime nos logs.
 
-Base técnica: [API multimodal do Hermes](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/features/api-server.md) e [suporte visual do Step 3.7 Flash](https://build.nvidia.com/stepfun-ai/step-3.7-flash). O contrato também foi conferido no código da imagem Docker instalada.
 
 Compatibilidade de download: a versão instalada de whatsapp-web.js omite o MIME no gerenciador interno do WhatsApp. A integração informa o MIME, valida os bytes descriptografados e mantém o ID completo, incluindo o campo $1 usado por versões recentes. Foi validada na foto real que apresentou o erro, sem reenviá-la automaticamente à IA ou ao financeiro. [Relato técnico na biblioteca](https://github.com/wwebjs/whatsapp-web.js/issues/201908).
 
@@ -170,31 +171,30 @@ Compatibilidade de download: a versão instalada de whatsapp-web.js omite o MIME
 
 Mensagens de voz e arquivos de áudio novos, em conversas autorizadas, seguem a mesma janela de cinco segundos e indicador de digitação. O Node baixa/descriptografa a mídia em memória e a envia para o Java em `audios: [{"mimeType":"audio/ogg","data":"BASE64_PURO"}]`. Até três áudios por chamada, 6 MB cada, 12 MB no total; mensagens de voz de até cinco minutos. Formatos: Ogg/Opus, MP3, MP4/M4A, WAV, WebM, FLAC e AAC.
 
-O Java usa o endpoint nativo `/api/audio/transcribe` do painel Hermes com autenticação de servidor. O Whisper base executa localmente na CPU em português, sem chave adicional ou cobrança por transcrição. O primeiro uso baixa o modelo; os pesos ficam em cache para os próximos áudios. Configure `HERMES_DASHBOARD_USERNAME` e `HERMES_DASHBOARD_PASSWORD` no `.env`; para outro endereço, `HERMES_DASHBOARD_URL` (padrão `http://127.0.0.1:9119`).
+O serviço local-audio converte o áudio recebido em WAV e usa o LFM3-Audio no Ollama para transcrever em português. Quando o áudio é o próprio pedido, a transcrição entra no chat como a mensagem do usuário. Áudio citado entra como referência.
 
 A transcrição segue para a Ayla como fala do usuário. A Ayla pode consultar/registrar/editar/excluir usando as ferramentas financeiras existentes. Se valor, unidade ou descrição estiverem ambíguos, ela pede esclarecimento. O reconhecimento pode errar palavras; áudio silencioso ou incompreensível não deve criar lançamento.
 
-O endpoint nativo remove seu arquivo temporário de áudio ao terminar, inclusive em erro. Imagens usam uma sessão descartável: ao concluir, o Java exclui essa sessão e o arquivo exato do cache de upload, preservando a análise textual na conversa principal. Se a limpeza de imagens falhar, uma pendência na tabela `hermes_media_cleanup` permite novas tentativas automáticas (a partir de dez minutos). Os bytes de áudio/imagem não são salvos nas tabelas de WhatsApp. O descarte não apaga as mensagens originais no WhatsApp, os registros financeiros, a sessão de login ou os pesos do Whisper. Imagens de conversas anteriores a essa implementação não são apagadas retroativamente.
+A transcrição e a síntese trabalham com áudio em memória. As mensagens originais continuam no WhatsApp.
 
 ### Respostas por voz
 
 A Ayla responde também por áudio quando recebe áudio ou quando você pede no turno atual, por exemplo: "me manda um áudio" ou "responda por voz". "Não mande áudio" e "responda só em texto" desativam a voz nesse turno. Uma mensagem comum de texto não herda o formato de uma conversa anterior. A IA também pode escolher voz espontaneamente num papo claramente leve ou ao comentar uma imagem informal, respeitando o intervalo abaixo. Para controle explícito no frontend, `POST /api/v1/chat` aceita `audioReply: true/false`; ausente, aplica as regras acima. A resposta JSON mantém `response`, `sessionId`, `conversationId` e inclui `audio: {mimeType,data}` quando a síntese funciona.
 
-O Hermes gera a voz pelo Edge TTS. O padrão é `pt-BR-FranciscaNeural`, velocidade 1.02 e pitch +2 Hz, com entonação mais suave. É um serviço online sem assinatura ou chave de API; a disponibilidade depende do serviço Edge. Não há provedor pago alternativo. Não é clonagem de voz. As opções brasileiras suportadas são Francisca, Thalita e Antônio.
+O modelo configurado em `AYLA_LOCAL_TOOL_MODEL` processa o texto ou a transcrição e seleciona as ferramentas executadas pela API Java. Francisca é a voz padrão. O seletor reúne Francisca, Thalita e Antônio do Edge TTS e as vozes femininas e masculinas do LFM3-Audio em português, inglês americano e francês. O Edge TTS recebe pela internet apenas o texto preparado para a fala. As vozes do LFM3-Audio e a transcrição rodam localmente no Ollama. [Edge TTS](https://github.com/rany2/edge-tts)
 
 O WhatsApp envia somente `-------Ayla--------` e a mensagem de voz em Ogg/Opus, sem repetir a resposta em texto. Se a geração ou entrega de voz falhar, envia a resposta completa em texto, sem repetir a IA nem o financeiro. O texto completo continua no JSON e no registro interno da resposta. Respostas normais de texto não levam cabeçalho. Ecos da própria conta são filtrados pelo hash antes do envio e pelo identificador persistido; o filtro de texto é por conversa e expira em dois minutos.
 
-O endpoint nativo `/api/audio/speak` remove o arquivo gerado após lê-lo; o Hermes limpa os intermediários de conversão. Java e Node transportam os bytes em memória. Respostas faladas com mais de 6.000 caracteres ficam somente em texto, sem truncar dados. Links e Markdown continuam no texto; a fala não lê URLs/código.
+O áudio de WhatsApp é enviado em Ogg Opus. O Java mantém respostas longas em texto e remove URLs e código da fala.
 
-A imagem fixada do Hermes inclui Edge TTS 7.2.7, incompatível com a autenticação atual do serviço. `docker/hermes/prepare_voice.py` atualiza somente essa dependência para a versão oficial 7.3.1 e regenera o lock pelo uv antes de o gerenciador do Hermes preparar o ambiente. Esse arquivo é montado no Compose; as sessões e dados continuam no volume existente.
-
-Fontes: [Edge TTS](https://github.com/rany2/edge-tts), [correção oficial do erro 403](https://github.com/rany2/edge-tts/issues/490). Kokoro/pf_dora também foi pesquisado como alternativa local gratuita, mas não foi instalado nem usado como fallback.
 
 Compatibilidade de envio de voz: `patchWhatsapp.js` aplica a correção de identificador de mídia descrita em [whatsapp-web.js #201921](https://github.com/wwebjs/whatsapp-web.js/issues/201921) durante o postinstall, com verificação do trecho esperado. O adaptador `voiceMedia.js` usa o identificador atual `$1` e recupera somente a nova mensagem correspondente quando o SDK devolve vazio após enviar. Não repete envios automaticamente. Mensagens de voz não recebem legenda; o cabeçalho é a única mensagem escrita que as acompanha. O hash é registrado antes do envio para impedir eco da própria voz, e o ID é persistido após a confirmação.
 
 ### Pronúncia de valores e timbre
 
-A voz padrão continua Francisca. O timbre agora usa pitch +2 Hz e ritmo +2%, reduzidos dos anteriores +14 Hz e +8%. A adaptação em `prepare_voice.py` repassa o parâmetro de pitch já suportado pelo SDK Edge, que a versão fixada do Hermes não encaminhava.
+A velocidade e o tom podem ser ajustados nas configurações de voz da conta.
+
+A Ayla ajusta levemente o ritmo e o tom da fala para expressar carinho, alegria, acolhimento, curiosidade, surpresa ou seriedade. Você também pode pedir, por exemplo, “responde em áudio, com carinho”. Em uma conversa leve, a Ayla pode incluir uma risada curta na própria nota de voz. Os marcadores internos são removidos da fala e do texto.
 
 ### Configuração de voz pelo Java
 
@@ -202,10 +202,10 @@ As rotas também aparecem na seção **Voz** do Swagger:
 
 | Método | Rota | Uso |
 | --- | --- | --- |
-| GET | `/api/v1/hermes/voice` | Consultar parâmetros salvos |
-| PUT | `/api/v1/hermes/voice` | Salvar os três parâmetros |
-| GET | `/api/v1/hermes/voice/voices` | Listar IDs, nomes, gênero e idioma das vozes suportadas |
-| POST | `/api/v1/hermes/voice/preview` | Ouvir parâmetros temporários sem salvar (body opcional) |
+| GET | `/api/v1/me/agent/voice` | Consultar parâmetros salvos |
+| PUT | `/api/v1/me/agent/voice` | Salvar os três parâmetros |
+| GET | `/api/v1/me/agent/voice/voices` | Listar IDs, nomes, gênero e idioma das vozes suportadas |
+| POST | `/api/v1/me/agent/voice/preview` | Ouvir parâmetros temporários sem salvar (body opcional) |
 
 Exemplo de corpo do PUT:
 
@@ -219,9 +219,9 @@ Exemplo de corpo do PUT:
 
 `speed` aceita de 0.75 a 1.50, com até duas casas decimais; 1.00 é a velocidade original. `pitchHz` aceita inteiros entre -50 e 50; zero mantém o tom original, valores negativos abaixam o tom. `voice` deve ser um ID da lista de vozes suportadas. Todos os campos são obrigatórios; valores inválidos retornam HTTP 400.
 
-A configuração é global e fica na tabela PostgreSQL `voice_settings` (migração V12). Cada síntese lê a configuração atual do banco e aplica somente o bloco de voz na configuração nativa do Hermes, sem alterar o modelo ou a personalidade. Assim, reiniciar Java/Hermes não perde os ajustes; áudios em andamento podem usar o ajuste anterior. O PUT salva sem gerar áudio nem chamar a IA. As regras de quando enviar áudio continuam as mesmas.
+A configuração de voz fica no PostgreSQL e é lida a cada síntese.
 
-A prévia retorna `{mimeType, data}`, com `data` em base64. Envie `{voice, speed, pitchHz}` para experimentar sem salvar; sem corpo, ela usa a configuração salva. No frontend, **Ouvir sem salvar** envia os valores do formulário; somente **Salvar voz** persiste os ajustes. A prévia usa uma frase fixa, não envia nada ao WhatsApp nem chama a IA. O adaptador nativo `/api/audio/ayla-preview` sintetiza com Edge usando apenas parâmetros desta requisição, sem alterar o PostgreSQL ou arquivos de configuração do Hermes e sem criar arquivos de áudio temporários. A prévia depende do Hermes conectado. Uma falha mantém a configuração anterior intacta.
+A prévia recebe `voice`, `speed` e `pitchHz` e retorna um áudio WAV em base64 com uma frase no idioma da voz. Em **Configurações → Voz da Ayla**, use **Ouvir sem salvar** para comparar a voz, a velocidade e o tom. **Salvar voz** aplica os ajustes às próximas respostas em áudio.
 
 Antes da síntese, o Java transforma valores monetários em palavras em português: `R$ 0,12` vira “doze centavos”, `R$ 1,00` vira “um real” e `R$ 1.234,56` vira “mil duzentos e trinta e quatro reais e cinquenta e seis centavos”. A regra contempla singular, negativos e centavos; não arredonda frações de centavo nem adivinha separadores ambíguos. Valores explicitamente em dólar não são reclassificados como reais. A transformação é só para a voz; texto, saldo e banco permanecem intactos.
 
@@ -238,7 +238,7 @@ A escolha de voz espontânea é feita pela IA no próprio turno, sem outra chama
 
 Notas fiscais, recibos, comprovantes, dinheiro, documentos e assuntos sérios não devem receber áudio espontâneo. Uma imagem informal pode render um comentário falado quando combinar com o momento. O controle `audioReply:false` impede todos os modos de voz naquele turno. Marcadores internos da escolha são retirados da resposta antes de retorná-la ao usuário.
 
-A personalidade passou a ser jovial, engraçada, risonha e muito simpática, com gosto por conversar, piadas espontâneas, sarcasmo leve e impaciência brincalhona ocasional. Humor e risadas não são obrigatórios em toda fala e ficam fora das confirmações financeiras e de momentos delicados. A voz continua Francisca; o tom e o ritmo foram ajustados sem trocar o serviço gratuito.
+A personalidade passou a ser jovial, engraçada, risonha e muito simpática, com gosto por conversar, piadas espontâneas, sarcasmo leve e impaciência brincalhona ocasional. Humor e risadas não são obrigatórios em toda fala e ficam fora das confirmações financeiras e de momentos delicados.
 
 
 ### Respostas a mensagens específicas
@@ -256,14 +256,14 @@ A consulta de resultado pronto na fila ocorre a cada segundo. A lista de modelos
 
 ### Apagar uma conversa pelo frontend
 
-A lista de conversas tem lixeira no desktop e no seletor mobile. GET /api/v1/conversations/{id}/deletion informa o alcance antes da confirmação; DELETE /api/v1/conversations/{id}?removeWhatsappGroup=true exige nova verificação no servidor. Esse fluxo não é oferecido como ferramenta à IA nem é aceito com as credenciais do bridge Hermes/WhatsApp no Java.
+A lista de conversas tem lixeira no desktop e no seletor mobile. GET /api/v1/conversations/{id}/deletion informa o alcance antes da confirmação; DELETE /api/v1/conversations/{id}?removeWhatsappGroup=true exige nova verificação no servidor. Esse fluxo não é oferecido como ferramenta à IA nem é aceito com as credenciais da integração WhatsApp no Java.
 
 Invocações e grupos compartilhados são apagados apenas na Ayla. O WhatsApp permanece intacto e a próxima chamada abre outro contexto. Para o grupo principal, a remoção externa só é permitida após consultar participantes atuais e identificar exatamente um participante, o próprio número. A operação sai desse grupo e apaga o chat no WhatsApp do proprietário. Se houver outro participante ou não for possível verificar, a confirmação oferece somente exclusão local. O grupo pessoal cadastrado é desvinculado quando removido, para permitir criar outro depois.
 
-Mensagens em processamento impedem a exclusão até terminar. Pedidos ainda em fila são cancelados. O histórico local deixa de ser listado ou consultado, trechos usados como contexto de outras conversas são removidos e a sessão Hermes entra em uma limpeza persistida no PostgreSQL (tentativas em segundo plano). Identificadores técnicos ficam como tombstone para preservar referências e recibos financeiros; não dão acesso ao histórico apagado. Memórias pessoais, lançamentos financeiros, agenda e demais registros não são apagados por esse comando. Falha de conexão na remoção do grupo não apaga silenciosamente o histórico da Ayla; o usuário recebe a falha para conferir e repetir a ação pelo painel.
+Mensagens em processamento impedem a exclusão até terminar. Pedidos ainda em fila são cancelados. O histórico local deixa de ser listado ou consultado, trechos usados como contexto de outras conversas são removidos e as mensagens locais são removidas do histórico. Identificadores técnicos ficam como tombstone para preservar referências e recibos financeiros; não dão acesso ao histórico apagado. Memórias pessoais, lançamentos financeiros, agenda e demais registros não são apagados por esse comando. Falha de conexão na remoção do grupo não apaga silenciosamente o histórico da Ayla; o usuário recebe a falha para conferir e repetir a ação pelo painel.
 
 ### Exclusão e recuperação de respostas
 
-GET /api/v1/chat/jobs e consultas/ack de jobs validam o contato com WhatsappAccess.inspect: não criam conversa, nem recuperam um histórico apagado. Apenas o POST de mensagem nova pode criar um novo histórico. Ao apagar, history_reset_at muda no contato; lotes recebidos antes dessa exclusão são rejeitados, mesmo que ainda estivessem aguardando no buffer. O Node envia X-Ayla-WhatsApp-Generation no pedido. A listagem no frontend também descarta respostas antigas de rede referentes a IDs já apagados nessa sessão. A limpeza de sessão Hermes continua pela fila de limpeza.
+GET /api/v1/chat/jobs e consultas/ack de jobs validam o contato com WhatsappAccess.inspect: não criam conversa, nem recuperam um histórico apagado. Apenas o POST de mensagem nova pode criar um novo histórico. Ao apagar, history_reset_at muda no contato; lotes recebidos antes dessa exclusão são rejeitados, mesmo que ainda estivessem aguardando no buffer. O Node envia X-Ayla-WhatsApp-Generation no pedido. A listagem no frontend também descarta respostas antigas de rede referentes a IDs já apagados nessa sessão.
 
 Quando um lembrete real vence e há WhatsApp ativo, o envio usa a conversa principal configurada; se não houver, cria/reutiliza a conversa pessoal Ayla pelo mesmo fluxo do botão da aplicação. Não convida outros números. Isso é uma nova ação autorizada pelo lembrete, não recuperação de conversa apagada. Sem WhatsApp ativo, ou se a conexão cair antes do envio, o lembrete é entregue somente no app (FRONT_ONLY), sem criar grupo nem enviar o aviso antigo quando reconectar. Falha na criação do grupo com WhatsApp ainda conectado mantém a tentativa pendente.

@@ -63,7 +63,7 @@ Alterações locais são gravadas antes de chamar Google e ficam pendentes no ba
 
 A importação usa uma janela móvel de 30 dias anteriores e 730 dias futuros, com paginação e expansão de recorrências Google em ocorrências individuais. Edições/cancelamentos no app afetam a ocorrência selecionada, não a série inteira. Eventos criados na Ayla são enviados mesmo fora dessa janela. Cadastros recorrentes pela Ayla e configuração de múltiplas agendas Google não fazem parte desta versão. Não são criados eventos novos apenas por carregar histórico.
 
-Mudanças no Google são importadas; mudanças locais são exportadas. ETags/If-Match protegem alterações concorrentes. Em conflito de edição, prevalece a alteração com data mais recente; uma exclusão confirmada no Google cancela a cópia local. É necessário manter o relógio do servidor sincronizado. Um ID Google determinístico para novos eventos e recibos de operação local evitam duplicação em tentativas repetidas. Campos que a Ayla não gerencia, como convidados e conferência, não são enviados nos patches de edição. Sessões/perfis Hermes carregam as ferramentas `calendar_*`, inclusive perfis existentes, sem copiar credenciais entre usuários.
+Mudanças no Google são importadas; mudanças locais são exportadas. ETags/If-Match protegem alterações concorrentes. Em conflito de edição, prevalece a alteração com data mais recente; uma exclusão confirmada no Google cancela a cópia local. É necessário manter o relógio do servidor sincronizado. Um ID Google determinístico para novos eventos e recibos de operação local evitam duplicação em tentativas repetidas. Campos que a Ayla não gerencia, como convidados e conferência, não são enviados nos patches de edição. O Java disponibiliza ao Ollama as ferramentas `calendar_*`.
 
 Os workers usam PostgreSQL e locks existentes para coordenar réplicas. Não exigem Redis, RabbitMQ, serviços extras ou chamadas periódicas ao modelo. A agenda exibe o estado da sincronização; “salvo localmente” não significa “já publicado no Google”.
 
@@ -128,7 +128,7 @@ API: GET /api/v1/calendar/events/{id}/reminders consulta avisos; POST na mesma U
 
 ### Horários locais para a IA e checagem de disponibilidade
 
-A API pública mantém os instantes originais. No resumo e nas ferramentas Hermes, os eventos são apresentados com startsAt/endsAt com offset do evento e localStart/localEnd explícitos (dd/MM/yyyy HH:mm), calculados por ZoneId no Java. Assim 11:40Z é apresentado como 08:40 em America/Sao_Paulo. calendar_check recebe início e término ISO com offset e calcula a sobreposição no PostgreSQL. Sem término, retorna canConfirmFree=false, mesmo quando o início não está ocupado: não é possível confirmar disponibilidade do intervalo desconhecido.
+A API pública mantém os instantes originais. No resumo e nas ferramentas locais, os eventos são apresentados com startsAt/endsAt com offset do evento e localStart/localEnd explícitos (dd/MM/yyyy HH:mm), calculados por ZoneId no Java. Assim 11:40Z é apresentado como 08:40 em America/Sao_Paulo. calendar_check recebe início e término ISO com offset e calcula a sobreposição no PostgreSQL. Sem término, retorna canConfirmFree=false, mesmo quando o início não está ocupado: não é possível confirmar disponibilidade do intervalo desconhecido.
 
 ### Pedidos de agenda com várias etapas
 

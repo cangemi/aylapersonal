@@ -37,7 +37,7 @@ public class FinanceService {
     @Transactional
     public Entry create(String user, Input input, String requestKey) {
         // The per-user lock serializes receipt checks, including simultaneous retries.
-        users.ensureUser(user,user.equals(identity.ownerId())?"default":null);
+        users.ensureUser(user);
         users.lockUser(user).orElseThrow();
         Input value = normalize(input);
         String fingerprint = fingerprint(input, value);
@@ -76,6 +76,11 @@ public class FinanceService {
     }
 
     public Entries list(String user, LocalDate from, LocalDate to, Type type, String category, int page, int size) {
+        return list(user, from, to, type, category, page, size, null, false, false, null);
+    }
+
+    Entries list(String user, LocalDate from, LocalDate to, Type type, String category, int page, int size,
+                 String description, boolean partial, boolean latest, Long amountCents) {
         if (page<0 || page>1_000_000 || size<1 || size>100) throw invalid("Página deve ser positiva e tamanho entre 1 e 100.");
         if (from!=null && to!=null && to.isBefore(from)) throw invalid("Período inválido.");
         StringBuilder where=new StringBuilder(" where user_id=?");
@@ -84,10 +89,26 @@ public class FinanceService {
         if (to!=null) { where.append(" and occurred_at<?"); args.add(start(to.plusDays(1))); }
         if (type!=null) { where.append(" and type=?"); args.add(type.name()); }
         if (category!=null) { where.append(" and lower(category)=lower(?)"); args.add(category.strip()); }
+        if (amountCents!=null) { where.append(" and amount_cents=?"); args.add(amountCents); }
+        if (description!=null && !description.isBlank()) {
+            if (partial) {
+                where.append(" and strpos(' ' || ").append(descriptionWords("description"))
+                        .append(" || ' ', ' ' || ").append(descriptionWords("?")).append(" || ' ') > 0");
+            } else {
+                where.append(" and lower(description)=lower(?)");
+            }
+            args.add(description.strip());
+        }
         long count=jdbc.queryForObject("select count(*) from financial_entries"+where,Long.class,args.toArray());
         args.add(size); args.add((long)page*size);
-        var items=jdbc.query("select * from financial_entries"+where+" order by occurred_at desc,id limit ? offset ?",ENTRY,args.toArray());
+        String order=latest?"created_at desc,occurred_at desc,id":"occurred_at desc,id";
+        var items=jdbc.query("select * from financial_entries"+where+" order by "+order+" limit ? offset ?",ENTRY,args.toArray());
         return new Entries(items,count,page,size);
+    }
+
+    private static String descriptionWords(String expression) {
+        return "trim(regexp_replace(translate(lower(" + expression + "),"
+                + "'áàâãäéèêëíìîïóòôõöúùûüç','aaaaaeeeeiiiiooooouuuuc'), '[^[:alnum:]]+', ' ', 'g'))";
     }
 
     public Summary summary(String user, LocalDate from, LocalDate to, Instant asOf, Group group) {
@@ -110,7 +131,7 @@ public class FinanceService {
         Object[] args=filtered?new Object[]{user,start(first),end,stop,category.strip()}:new Object[]{user,start(first),end,stop};
         var period=jdbc.queryForObject("select coalesce(sum(amount_cents) filter(where type='INCOME'),0) income, coalesce(sum(amount_cents) filter(where type='EXPENSE'),0) expense from financial_entries where user_id=? and occurred_at>=? and occurred_at<? and occurred_at<=?"+categoryFilter,
                 (r,n)->totals(r),args);
-        long balance=jdbc.queryForObject("select coalesce(sum(case when type='INCOME' then amount_cents else -amount_cents end),0) from financial_entries where user_id=? and occurred_at<=?",(r,n)->checked(r.getString(1)),user,stop);
+        long balance=balanceCents(user,cutoff);
         String expression=switch(grouping) {
             case DAY -> "to_char(occurred_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD')";
             case MONTH -> "to_char(occurred_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM')";
@@ -119,6 +140,13 @@ public class FinanceService {
         var buckets=jdbc.query("select "+expression+" label, coalesce(sum(amount_cents) filter(where type='INCOME'),0) income, coalesce(sum(amount_cents) filter(where type='EXPENSE'),0) expense from financial_entries where user_id=? and occurred_at>=? and occurred_at<? and occurred_at<=?"+categoryFilter+" group by 1 order by 1",
                 (r,n)->{var t=totals(r);return new Bucket(r.getString("label"),t.incomeCents(),t.expenseCents(),t.netCents());},args);
         return new Summary("BRL",ZONE.getId(),first,last,cutoff,balance,period,grouping,buckets);
+    }
+
+    public long balanceCents(String user,Instant cutoff) {
+        return jdbc.queryForObject("""
+                select coalesce(sum(case when type='INCOME' then amount_cents else -amount_cents end),0)
+                from financial_entries where user_id=? and occurred_at<=?
+                """,(r,n)->checked(r.getString(1)),user,Timestamp.from(cutoff));
     }
 
     private static Totals totals(ResultSet r) throws SQLException {

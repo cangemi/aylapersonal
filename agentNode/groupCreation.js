@@ -18,17 +18,28 @@ async function personalGroupStateInPage(id) {
     const result=await window.require('WAWebGroupQueryGroupJob').queryGroupJob(wid,'out_of_sync_update');
     return result?.status||'unknown';
 }
-async function findPersonalGroupInPage() {
+async function findPersonalGroupInPage(name='Ayla') {
     const collections=window.require('WAWebCollections'),me=window.require('WAWebUserPrefsMeUser');
+    const serialized=value=>typeof value==='string'?value:value?._serialized;
+    const ownIds=new Set([me.getMaybeMePnUser?.(),me.getMaybeMeLidUser?.()].map(serialized).filter(Boolean));
+    if(!ownIds.size&&typeof me.isMeAccount!=='function')
+        throw new Error('WhatsApp owner identity is unavailable');
+    const isMe=value=>{
+        const id=value?.id||value?.wid||value;
+        if(ownIds.has(serialized(id)))return true;
+        try{return Boolean(id&&me.isMeAccount?.(id));}catch{return false;}
+    };
     const candidates=collections.Chat.getModelsArray().filter(chat=>{
         const group=chat.groupMetadata;
-        return chat.id?.server==='g.us'&&(chat.name==='Ayla'||chat.formattedTitle==='Ayla')&&!chat.isReadOnly
-            && group?.owner && me.isMeAccount(group.owner) && group.size===1;
+        return chat.id?.server==='g.us'&&(chat.name===name||chat.formattedTitle===name)&&!chat.isReadOnly
+            && group?.owner && isMe(group.owner) && group.size===1;
     });
     const active=[];
     for(const chat of candidates) {
         const result=await window.require('WAWebGroupQueryGroupJob').queryGroupJob(chat.id,'out_of_sync_update');
-        if(result?.status==='success' && result.groupInfo?.participants?.length===1)
+        const members=result?.groupInfo?.participants,member=members?.[0];
+        if(result?.status==='success' && members?.length===1
+                && [member,member?.id,member?.lid,member?.phoneNumber].some(isMe))
             active.push(chat.id._serialized||chat.id.toString());
     }
     if(active.length>1)throw new Error('Multiple personal Ayla groups require manual selection');

@@ -10,6 +10,8 @@ O workflow `.github/workflows/docker-publish.yml` cria e publica as três imagen
 
 As imagens publicadas incluem `linux/amd64` e `linux/arm64`, compatíveis com a Oracle Ampere A1. Java e Vite compilam na arquitetura do runner; os artefatos resultantes rodam nos respectivos runtimes da arquitetura de destino. O WhatsApp mantém Chromium e dependências da arquitetura de destino. Buildx/QEMU prepara o build multiplataforma.
 
+No deploy automático para a Oracle, o workflow envia também o asset usado pelo build do `local-audio` e executa `scripts/Prepare-Oracle-Free.sh` com `sudo -n` antes de subir os serviços. O usuário configurado em `VPS_USER` precisa ter sudo sem senha para essa preparação. Isso instala ou atualiza `ayla.slice`, preservando os volumes Docker.
+
 ## Configuração inicial no GitHub
 
 1. No Docker Hub, prepare os repositórios `ayla-api`, `ayla-frontend` e `ayla-whatsapp` em `aylapersonal`, escolhendo a visibilidade desejada.
@@ -50,13 +52,40 @@ O `compose.vps.yaml` mantém os builds locais e também referencia as imagens do
 
 ```sh
 docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml pull api frontend whatsapp
-docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml up -d --no-build
+docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml build local-audio
+docker compose -f compose.yaml -f compose.vps.yaml -f compose.observability.yaml -f compose.oracle-free.yaml up -d --no-build --remove-orphans
 ```
 
 O padrão é `AYLA_IMAGE_TAG=latest`. Para fixar uma versão, configure no `.env` da VPS `AYLA_IMAGE_TAG=sha-<SHA completo de uma execução bem-sucedida>` antes de executar os comandos. Para imagens privadas, execute `docker login` na VPS com uma credencial autorizada a baixá-las.
 
-O workflow publica imagens; ele não faz login na VPS nem reinicia automaticamente a aplicação. Os volumes e segredos continuam no servidor. Os arquivos Compose, configurações de observabilidade e arquivos montados do Hermes continuam necessários na implantação: este fluxo não cria uma imagem personalizada do Hermes. Hermes, bancos e serviços de observabilidade continuam usando suas imagens upstream.
+O workflow publica imagens; ele não faz login na VPS nem reinicia automaticamente a aplicação. Os volumes e segredos continuam no servidor. Os arquivos Compose e de observabilidade continuam necessários na implantação. O serviço de áudio tem uma imagem local construída a partir de docker/local-audio.
 
 As regras `.dockerignore` mantêm `.env`, credenciais de coleta, dependências locais, logs e sessões WhatsApp fora dos respectivos contextos de build. Nunca use credenciais como argumentos de build. As ações do GitHub estão fixadas por commit, as permissões do workflow são somente leitura do código e o cache é separado por componente.
 
 Referências: [Docker e GitHub Actions](https://docs.docker.com/build/ci/github-actions/), [imagens multiplataforma](https://docs.docker.com/build/ci/github-actions/multi-platform/) e [tags e labels](https://docs.docker.com/build/ci/github-actions/manage-tags-labels/).
+
+
+## Inferência local
+
+O serviço `ollama` baixa `lfm3:1.7b` para conversa, decisões e chamadas nativas de ferramentas,
+`lfm3-vl:2b` para imagens e páginas digitalizadas e `lfm3-audio` para entrada e síntese de voz. O Java valida cada chamada e executa as
+operações da conta autenticada no PostgreSQL. O Compose fixa o Ollama 0.40.19 e desativa modelos de nuvem.
+A pesquisa na internet fica indisponível nessa configuração. WhatsApp e Google Agenda são
+integrações separadas, usadas quando configuradas.
+
+Para executar o Java no host, inicie os serviços no Compose.
+
+```powershell
+docker compose up -d --build
+```
+
+A API Java acessa o Ollama em `127.0.0.1:11435` e o áudio em `127.0.0.1:8091`. Com o overlay
+da VPS, ela usa `ollama:11434` e `local-audio:8091`. `AYLA_LOCAL_MODEL_MODEL` e
+`AYLA_LOCAL_VISION_MODEL` e `AYLA_LOCAL_AUDIO_MODEL` configuram as tags. O Compose baixa os pesos do Ollama após iniciar.
+O serviço `local-audio` usa FFmpeg para converter o áudio, ajustar tom e velocidade e chamar o mesmo Ollama.
+Depois do download, a inferência, a transcrição e a síntese rodam localmente, sem API paga.
+
+Na atualização, a migração V62 mantém o identificador de sessão e recupera o histórico que
+já estava arquivado no PostgreSQL. Mensagens antigas presentes apenas no volume da integração
+anterior ficam fora do histórico local. Preserve esse volume caso precise consultar os dados
+anteriores. Se a instalação local ainda tiver o container ayla-hermes, pare e remova somente esse container, preservando o volume.

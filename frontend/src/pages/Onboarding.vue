@@ -6,14 +6,12 @@ import { api, auth, setSession } from '../lib/api'
 import Icon from '../components/Icon.vue'
 import AylaLogo from '../components/AylaLogo.vue'
 import WhatsappConnection from '../components/WhatsappConnection.vue'
-import HermesConnection from '../components/HermesConnection.vue'
 const router = useRouter(),
   user = auth.session.user,
   steps = [
     { id: 'name', label: 'Seu nome' },
     { id: 'password', label: 'Nova senha' },
     { id: 'whatsapp', label: 'WhatsApp' },
-    { id: 'hermes', label: 'Hermes' },
   ],
   index = ref(!user.displayName ? 0 : user.passwordChangeRequired ? 1 : 2),
   furthest = ref(index.value),
@@ -23,14 +21,12 @@ const router = useRouter(),
       ...(!user.passwordChangeRequired ? ['password'] : []),
     ]),
   ),
-  skipped = ref(new Set()),
   step = computed(() => steps[index.value]?.id),
   busy = ref(false),
   error = ref(''),
   displayName = ref(user.displayName || ''),
   password = ref({ currentPassword: '', newPassword: '', confirm: '' }),
-  wa = ref(null),
-  hermes = ref(null)
+  wa = ref(null)
 async function run(action) {
   busy.value = true
   error.value = ''
@@ -48,11 +44,6 @@ function next() {
 }
 function goTo(value) {
   if (!busy.value && value >= 0 && value <= furthest.value) index.value = value
-}
-function skipWhatsapp() {
-  skipped.value.add('whatsapp')
-  completed.value.delete('whatsapp')
-  next()
 }
 const saveName = () =>
   run(async () => {
@@ -107,7 +98,6 @@ const last = computed(() => index.value === steps.length - 1)
 const advance = () => {
   if (last.value) return finish()
   completed.value.add(step.value)
-  skipped.value.delete(step.value)
   next()
 }
 </script>
@@ -138,7 +128,7 @@ const advance = () => {
           <li
             v-for="(s, i) in steps"
             :key="s.id"
-            :class="{ active: i === index, done: completed.has(s.id), skipped: skipped.has(s.id) }"
+            :class="{ active: i === index, done: completed.has(s.id) }"
           >
             <button
               type="button"
@@ -155,7 +145,6 @@ const advance = () => {
               >
               <span>{{ s.label }}</span>
               <span v-if="completed.has(s.id)" class="sr-only"> — concluída</span>
-              <span v-else-if="skipped.has(s.id)" class="sr-only"> — pulada, você pode voltar</span>
             </button>
           </li>
         </ol>
@@ -238,29 +227,18 @@ const advance = () => {
               :disabled="busy || !(wa?.ready ?? wa?.connected)"
               @click="advance"
             >
-              Continuar<Icon name="arrow" :size="18" />
+              Concluir<Icon name="arrow" :size="18" />
             </button>
             <button
               type="button"
               class="button secondary full"
               :disabled="busy"
-              @click="skipWhatsapp"
+              @click="finish"
             >
               Pular por enquanto
             </button>
           </template>
 
-          <template v-else-if="step === 'hermes'">
-            <HermesConnection onboarding @status="hermes = $event" @busy="busy = $event" />
-            <button
-              type="button"
-              class="button primary full"
-              :disabled="busy || !hermes?.ready"
-              @click="advance"
-            >
-              Concluir<Icon name="arrow" :size="18" />
-            </button>
-          </template>
         </section>
       </Transition>
       <button
