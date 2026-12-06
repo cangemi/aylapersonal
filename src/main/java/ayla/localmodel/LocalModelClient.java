@@ -199,6 +199,7 @@ public class LocalModelClient {
     private final LocalTools tools;
     private final ToolCallTrace trace;
     private final ayla.monitoring.AiUsageService usage;
+    private final ayla.cluster.ClusterOperations cluster;
     private final boolean configured;
     public LocalModelClient(@Value("${ayla.local-model.base-url:http://127.0.0.1:11435}") String baseUrl,
                             @Value("${ayla.local-model.model:lfm3:1.7b}") String model,
@@ -210,7 +211,8 @@ public class LocalModelClient {
                             @Value("${ayla.local-model.total-timeout-seconds:300}") int totalTimeoutSeconds,
                             @Value("${ayla.local-model.stream-inactivity-timeout-seconds:30}") int streamInactivityTimeoutSeconds,
                             @Value("${ayla.local-model.keep-alive:30m}") String keepAlive,
-                            LocalTools tools, ToolCallTrace trace, ayla.monitoring.AiUsageService usage) {
+                            LocalTools tools, ToolCallTrace trace, ayla.monitoring.AiUsageService usage,
+                            ayla.cluster.ClusterOperations cluster) {
         if (!localTag(model) || !localTag(toolModel) || !visionModel.isBlank() && !localTag(visionModel))
             throw new IllegalArgumentException("Configure tags locais do Ollama.");
         this.model = model;
@@ -222,6 +224,7 @@ public class LocalModelClient {
         this.tools = tools;
         this.trace = trace;
         this.usage = usage;
+        this.cluster = cluster;
         this.configured = !baseUrl.isBlank();
         this.client = createClient(baseUrl, Math.max(1, connectTimeoutSeconds), Math.max(5, totalTimeoutSeconds));
         // For streaming this read timeout is inactivity, refreshed by every
@@ -280,7 +283,7 @@ public class LocalModelClient {
 
         private Turn(String instructions, List<Map<String, String>> history, String message, String user, String session,
                      UUID id, boolean allowPreparedFinance) {
-            this.messages = messages(instructions, history, message);
+            this.messages = messages(instructions, boundedHistory(history), message);
             this.voiceTurn = instructions.contains("RESPOSTA DE VOZ ATIVADA");
             this.financeDiscussion = FinanceIntent.relevant(message) && FinanceIntent.discussionOnly(message);
             this.separateRequest = FinanceIntent.hasSeparateRequest(message);
@@ -307,6 +310,21 @@ public class LocalModelClient {
             this.user = user;
             this.session = session;
             this.id = id;
+        }
+
+        private static List<Map<String,String>> boundedHistory(List<Map<String,String>> history) {
+            if(history==null||history.isEmpty()) return List.of();
+            var out=new ArrayList<Map<String,String>>(); int chars=0;
+            for(var item:history.reversed()) {
+                String content=Objects.toString(item.get("content"),"");
+                if(content.isBlank()) continue;
+                int size=Math.min(content.length(),800);
+                if(chars+size>6000 && !out.isEmpty()) break;
+                var copy=new HashMap<String,String>();copy.put("role",item.get("role"));
+                copy.put("content",content.substring(0,size));out.add(copy);chars+=size;
+                if(out.size()>=8) break;
+            }
+            Collections.reverse(out);return out;
         }
 
         public Reply answer(String instructions, Function<String,String> toolInstructions) {
@@ -350,7 +368,7 @@ public class LocalModelClient {
             for (int round = 0; round < 8; round++) {
                 Map<?, ?> response;
                 try {
-                    var request = request(messages, 650);
+                    var request = request(messages, selectedTools.size()==1 ? 360 : 650);
                     request.put("tools", tools.definitions(selectedTools));
                     response = send(client, request, user, "CHAT");
                 } catch (MalformedToolCall malformed) {
@@ -423,9 +441,12 @@ public class LocalModelClient {
                     decision = new Decision(List.of(action), "");
                 }
             }
-            if (decision == null)
-                decision = decide(instructions + "\n" + PLAN + "\nHoje: " + referenceDate + "\nOperações: " + tools.catalog()
-                        + (voiceTurn ? "\n" + VOICE_REPLY : "") + financeHints + retry, catalog);
+            if (decision == null) {
+                var candidates = tools.candidates(messages.getLast().get("content").toString());
+                decision = decide(instructions + "\n" + PLAN + "\nHoje: " + referenceDate + "\nOperações: "
+                        + String.join(", ",candidates)
+                        + (voiceTurn ? "\n" + VOICE_REPLY : "") + financeHints + retry, candidates);
+            }
             selectedTools = decision.tools();
             if (selectedTools.stream().anyMatch(Set.of("finance_update", "finance_delete", "finance_change_batch")::contains)) {
                 var withLookup = new LinkedHashSet<String>(List.of("finance_list", "finance_get"));
@@ -800,7 +821,8 @@ public class LocalModelClient {
         Map<String, Object> result = null;
         int status = 502;
         try {
-            result = ChatJobContext.modelRequest(() -> http.post().uri("/api/chat").body(body).retrieve().body(TYPE));
+            result = cluster.inference(() -> ChatJobContext.modelRequest(() ->
+                    http.post().uri("/api/chat").body(body).retrieve().body(TYPE)));
             if (result == null || !(result.get("message") instanceof Map<?, ?> message))
                 throw new LocalModelException(502, "O Ollama retornou uma resposta inválida.");
             status = 200;
@@ -871,7 +893,7 @@ public class LocalModelClient {
         long started = System.nanoTime();
         body.put("stream", true);
         try {
-            return Boolean.TRUE.equals(voiceClient.post().uri("/api/chat").body(body).exchange((request, response) -> {
+            return Boolean.TRUE.equals(cluster.inference(() -> voiceClient.post().uri("/api/chat").body(body).exchange((request, response) -> {
                 if (!response.getStatusCode().is2xxSuccessful()) return false;
                 try (var reader = new BufferedReader(new InputStreamReader(response.getBody(), StandardCharsets.UTF_8))) {
                     for (String line; (line = reader.readLine()) != null;) {
@@ -890,7 +912,7 @@ public class LocalModelClient {
                     }
                     return false;
                 }
-            }));
+            })));
         } catch (UncheckedIOException disconnected) {
             throw disconnected;
         } catch (RuntimeException unavailable) {

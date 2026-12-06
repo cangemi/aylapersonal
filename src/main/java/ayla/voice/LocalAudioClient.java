@@ -72,7 +72,7 @@ public class LocalAudioClient {
             safePitch = Math.max(-50, Math.min(50, safePitch));
             byte[] audio = postJson("/speak", Map.of("text", safeText, "voice", safeVoice,
                     "speed", safeSpeed, "pitchHz", safePitch, "format", format, "chuckle", chuckle), byte[].class);
-            if (audio == null || audio.length == 0) throw new LocalModelException(502, "A síntese de voz retornou um áudio vazio.");
+            validateAudio(audio, format);
             return audio;
         } catch (RestClientException error) {
             logFailure("síntese", error);
@@ -85,6 +85,19 @@ public class LocalAudioClient {
         byte[] body = JSON.writeValueAsBytes(payload);
         return client.post().uri(path).contentType(MediaType.APPLICATION_JSON)
                 .contentLength(body.length).body(body).retrieve().body(responseType);
+    }
+
+    private static void validateAudio(byte[] audio, String format) {
+        if (audio == null || audio.length < 2)
+            throw new LocalModelException(502, "A síntese de voz retornou um áudio vazio.");
+        boolean valid=switch(format) {
+            case "wav" -> audio.length>=12 && audio[0]=='R' && audio[1]=='I' && audio[2]=='F' && audio[3]=='F'
+                    && audio[8]=='W' && audio[9]=='A' && audio[10]=='V' && audio[11]=='E';
+            case "ogg" -> audio.length>=4 && audio[0]=='O' && audio[1]=='g' && audio[2]=='g' && audio[3]=='S';
+            case "pcm" -> (audio.length&1)==0;
+            default -> false;
+        };
+        if(!valid) throw new LocalModelException(502,"A síntese de voz retornou dados inválidos.");
     }
 
     private static void logFailure(String operation, RestClientException error) {

@@ -119,11 +119,17 @@ public class MyAgentController {
         String text=spokenText(request);
         servletRequest.setAttribute(AUTHORIZED_AUDIO_STREAM,Boolean.TRUE);
         org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody body=output->{
-            try(var input=audio.pcm(text, spokenSettings(user, request.emotion()))){
-                var buffer=new byte[4096];
-                for(int size;(size=input.read(buffer))!=-1;){
-                    output.write(buffer,0,size);
-                    output.flush();
+            var voice=spokenSettings(user, request.emotion());
+            // Sentence-sized synthesis starts playback after the first
+            // complete phrase and avoids one 70–90s synthesis request.
+            for(String part:text.split("(?<=[.!?])\\s+")) {
+                if(part.isBlank()) continue;
+                try(var input=audio.pcm(part.strip(),voice)){
+                    var buffer=new byte[4096];
+                    for(int size;(size=input.read(buffer))!=-1;){
+                        output.write(buffer,0,size);
+                        output.flush();
+                    }
                 }
             }
         };

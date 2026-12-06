@@ -78,6 +78,32 @@ public class LocalTools {
         return String.join(", ", toolNames());
     }
 
+    /** Compact lexical capability retrieval for the first planning step. */
+    List<String> candidates(String message) {
+        String text=java.text.Normalizer.normalize(Objects.toString(message,""),java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}","").toLowerCase(Locale.ROOT);
+        var groups=new LinkedHashSet<String>();
+        if(text.matches("(?s).*(saldo|gasto|gastei|despesa|receita|recebi|finance|dinheiro|reais|centavos|lancamento|pag[ouei]).*")) groups.add("finance");
+        if(text.matches("(?s).*(agenda|compromisso|consulta|reuniao|calendario|agend|remarc|evento).*")) groups.add("calendar");
+        if(text.matches("(?s).*(alarme|lembrete|me avisa|notifica).*")) groups.add("alarm");
+        if(text.matches("(?s).*(lista|compras|comprar|despensa|estoque|mercado|carrinho).*")) groups.add("household");
+        if(text.matches("(?s).*(investimento|investir|aporte|resgate|cdb|tesouro|carteira).*")) groups.add("investment");
+        if(text.matches("(?s).*(memoria|lembr[ae]|esqueci|recorda|preferencia|gosto).*")) groups.add("memory");
+        if(text.matches("(?s).*(historico|conversa anterior|outra conversa).*")) groups.add("context");
+        if(groups.isEmpty()) return toolNames();
+        return definitions.stream().map(definition->definition.function().name())
+                .filter(name->groups.stream().anyMatch(group->switch(group){
+                    case "finance" -> name.startsWith("finance_");
+                    case "calendar" -> name.startsWith("calendar_");
+                    case "alarm" -> name.startsWith("alarm_");
+                    case "household" -> name.startsWith("household_");
+                    case "investment" -> name.startsWith("investment_");
+                    case "memory" -> name.startsWith("personal_memory_");
+                    case "context" -> name.startsWith("conversation_");
+                    default -> false;
+                })).toList();
+    }
+
     String group(String name) { return groupOf(name); }
 
     Map<String,Object> parameters(String name) { return allowed.get(name).function().parameters(); }

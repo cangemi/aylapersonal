@@ -135,7 +135,10 @@ public class ChatService {
         UUID turn=finance==null?null:finance.begin(userId,selected.conversationId(),effectiveMessage);
         String session = selected.sessionId();
         var recent=localTurnRouter.history(userId,selected.conversationId());
-        String instructions=AylaInstructions.base(settings.instructions(userId),live)+AylaInstructions.USE_TOOLS;
+        boolean toolRoute=live || !images.isEmpty() || !request.audios().isEmpty() || !request.documents().isEmpty()
+                || LocalTurnRouter.needsTools(effectiveMessage);
+        String instructions=(toolRoute?AylaInstructions.toolBase(settings.instructions(userId),live)
+                :AylaInstructions.base(settings.instructions(userId),live))+AylaInstructions.USE_TOOLS;
         if (context != null)
             instructions += personalMemory ? "\nMemória pessoal disponível nesta conversa."
                     : "\nMemória pessoal indisponível nesta conversa. Respeite o escopo das ferramentas.";

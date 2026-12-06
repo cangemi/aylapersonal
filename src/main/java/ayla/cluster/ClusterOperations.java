@@ -55,4 +55,29 @@ public class ClusterOperations {
             }
         }catch(SQLException failure){throw new LocalModelException(503,"Não foi possível coordenar esta operação agora.");}
     }
+
+    /**
+     * Global Ollama gate shared by all API replicas. Unlike the conversation
+     * lock, this waits for the single inference slot instead of returning a
+     * retryable application error, so a queued job cannot be duplicated.
+     */
+    public <T> T inference(Supplier<T> work) {
+        try(Connection connection=dataSource.getConnection()) {
+            try(var statement=connection.prepareStatement("select pg_advisory_lock(hashtextextended(?,0))")) {
+                statement.setQueryTimeout(360);
+                statement.setString(1,"ayla:ollama:inference");
+                statement.execute();
+            }
+            try { return work.get(); }
+            finally {
+                try(var statement=connection.prepareStatement("select pg_advisory_unlock(hashtextextended(?,0))")) {
+                    statement.setQueryTimeout(5);
+                    statement.setString(1,"ayla:ollama:inference");
+                    statement.execute();
+                }
+            }
+        } catch(SQLException failure) {
+            throw new LocalModelException(503,"Não foi possível reservar a inferência local agora.");
+        }
+    }
 }
