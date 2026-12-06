@@ -464,6 +464,8 @@ jobs:
 
           echo "Updating remaining services..."
 
+          bash scripts/Reconcile-Oracle-Free.sh
+
           compose up \
             -d \
             --no-build \

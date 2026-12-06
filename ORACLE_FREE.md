@@ -54,7 +54,7 @@ Referências: [cgroup_parent no Compose](https://docs.docker.com/reference/compo
 
 A concorrência do overlay pode ser ajustada explicitamente por ORACLE_MAX_CONCURRENT_CHATS (padrão 2 por réplica, 4 pedidos com duas réplicas). O MAX_CONCURRENT_CHATS genérico da configuração local não aumenta silenciosamente esse limite da Oracle. Aumentar esse parâmetro não acrescenta CPU ou RAM; medir consumo e fila antes de elevar em produção.
 
-Para devolver CPU ao Ollama sem apagar traces, o deploy padrão já mantém o Tempo fora da composição ativa. O volume `tempo_data` continua declarado e preservado. Para reativar explicitamente: acrescente `--profile tempo -f compose.oracle-free-tempo.yaml`; para voltar ao padrão, suba novamente sem o profile. Nenhum volume é removido.
+Para devolver CPU ao Ollama sem apagar traces, o deploy padrão mantém o Tempo fora da composição ativa e remove qualquer container antigo do Tempo antes da verificação final. O volume `tempo_data` continua declarado e preservado. Para reativar explicitamente: acrescente `--profile tempo -f compose.oracle-free-tempo.yaml`; para voltar ao padrão, suba novamente sem o profile. Nenhum volume é removido.
 
 Rollback seguro para uma imagem publicada anteriormente:
 
