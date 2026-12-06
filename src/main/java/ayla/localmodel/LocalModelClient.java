@@ -205,7 +205,9 @@ public class LocalModelClient {
                             @Value("${ayla.local-model.vision-model:lfm3-vl:2b}") String visionModel,
                             @Value("${ayla.local-model.context-size:32768}") int contextSize,
                             @Value("${ayla.local-model.tool-context-size:8192}") int toolContextSize,
-                            @Value("${ayla.local-model.timeout-seconds:60}") int timeoutSeconds,
+                            @Value("${ayla.local-model.connect-timeout-seconds:3}") int connectTimeoutSeconds,
+                            @Value("${ayla.local-model.total-timeout-seconds:300}") int totalTimeoutSeconds,
+                            @Value("${ayla.local-model.stream-inactivity-timeout-seconds:30}") int streamInactivityTimeoutSeconds,
                             LocalTools tools, ToolCallTrace trace, ayla.monitoring.AiUsageService usage) {
         if (!localTag(model) || !localTag(toolModel) || !visionModel.isBlank() && !localTag(visionModel))
             throw new IllegalArgumentException("Configure tags locais do Ollama.");
@@ -218,8 +220,10 @@ public class LocalModelClient {
         this.trace = trace;
         this.usage = usage;
         this.configured = !baseUrl.isBlank();
-        this.client = createClient(baseUrl, 3, Math.max(5, timeoutSeconds));
-        this.voiceClient = createClient(baseUrl, 1, Math.clamp(timeoutSeconds, 5, 15));
+        this.client = createClient(baseUrl, Math.max(1, connectTimeoutSeconds), Math.max(5, totalTimeoutSeconds));
+        // For streaming this read timeout is inactivity, refreshed by every
+        // Ollama NDJSON chunk; it is not a total inference deadline.
+        this.voiceClient = createClient(baseUrl, Math.max(1, connectTimeoutSeconds), Math.max(5, streamInactivityTimeoutSeconds));
     }
 
     private static boolean localTag(String tag) {

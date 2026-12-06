@@ -401,6 +401,7 @@ async function send() {
     text.value = ''
     attachments.value = []
     await bottom()
+    const idempotencyKey = crypto.randomUUID()
     const payload = {
       message: content,
       conversationId: conversation,
@@ -442,7 +443,7 @@ async function send() {
         return
       }
       if (preview?.hold) queueStatus.value = preview.hold
-      const result = await sendQueuedChat(payload, queueOptions)
+      const result = await sendQueuedChat(payload, { ...queueOptions, idempotencyKey })
       if (auth.session?.user?.id === owner)
         list.push({
           role: 'assistant',

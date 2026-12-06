@@ -116,6 +116,12 @@ public class ChatService {
             String direct=profiles.answerNameQuestion(userId,nameQuestion);
             if(direct!=null)return quickReply(userId,selected,effectiveMessage,direct,voiceRequested,live,transcript,false);
         }
+        // A greeting must not enter the full tool-agent prompt.
+        if(!live && !voiceRequested && images.isEmpty() && request.audios().isEmpty()
+                && request.documents().isEmpty() && localTurnRouter != null) {
+            String fast=localTurnRouter.trivialReply(effectiveMessage);
+            if(fast!=null)return quickReply(userId,selected,effectiveMessage,fast,false,false,null,false);
+        }
         boolean casualEligible=!live&&!voiceRequested && media!=null && spontaneous!=null
                 && AudioReplyPolicy.allowsSpontaneous(request,voiceMessage)
                 && SpontaneousVoice.lighthearted(effectiveMessage,"")

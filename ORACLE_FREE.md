@@ -52,3 +52,7 @@ Confira também CPU, RAM, reinícios e erros no Grafana. Os limites evitam que a
 Referências: [cgroup_parent no Compose](https://docs.docker.com/reference/compose-file/services/#cgroup_parent), [limites de recursos do systemd](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html).
 
 A concorrência do overlay pode ser ajustada explicitamente por ORACLE_MAX_CONCURRENT_CHATS (padrão 2 por réplica, 4 pedidos com duas réplicas). O MAX_CONCURRENT_CHATS genérico da configuração local não aumenta silenciosamente esse limite da Oracle. Aumentar esse parâmetro não acrescenta CPU ou RAM; medir consumo e fila antes de elevar em produção.
+
+Para devolver CPU ao Ollama sem apagar traces, use `compose.oracle-free-no-tempo.yaml` como último overlay. O volume `tempo_data` continua declarado e preservado; para reativar o Tempo, remova esse overlay e suba a composição normal novamente.
+
+Os limites agora são separados: conexão (3 s), total de uma chamada não-streaming (300 s) e inatividade do streaming (30 s). O valor histórico de 60 s era o `readTimeout` do cliente Java; HAProxy, Nginx e Spring estavam acima dele. O frontend reutiliza uma chave de idempotência por mensagem, e a fila não repete automaticamente uma inferência já despachada.

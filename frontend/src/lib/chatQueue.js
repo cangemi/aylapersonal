@@ -31,12 +31,13 @@ export async function waitForChatJob(initial, { onStatus = () => {}, signal, pol
     }
   }
 }
-export function submitChatJob(body, { signal } = {}) {
+export function submitChatJob(body, { signal, idempotencyKey } = {}) {
   return api('/chat', {
     method: 'POST',
     body,
     signal,
-    headers: { Prefer: 'respond-async', 'Idempotency-Key': crypto.randomUUID() },
+    // Keep the key across transport retries; a new key would create a second job.
+    headers: { Prefer: 'respond-async', 'Idempotency-Key': idempotencyKey || crypto.randomUUID() },
   })
 }
 export async function sendQueuedChat(body, options = {}) {

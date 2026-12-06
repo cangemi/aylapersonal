@@ -52,6 +52,20 @@ public class LocalTurnRouter {
     }
     public record Decision(boolean reply,String hold,String text) {}
     public record SpeechChunk(String speech,ayla.voice.VoiceEmotion emotion,boolean chuckle) {}
+    /** Deterministic path for trivial turns; it never loads the agent context. */
+    public String trivialReply(String message) {
+        if (message == null || message.isBlank()) return null;
+        String normalized = normalize(message).replaceAll("[!?.,]+", " ").replaceAll("\\s+", " ").strip();
+        return switch (normalized) {
+            case "oi", "ola", "alo", "oi ayla", "ola ayla" -> "Oi! Tô por aqui.";
+            case "bom dia" -> "Bom dia! Tô por aqui.";
+            case "boa tarde" -> "Boa tarde! Tô por aqui.";
+            case "boa noite" -> "Boa noite! Tô por aqui.";
+            case "obrigado", "obrigada", "valeu", "brigado", "brigada" -> "Imagina!";
+            case "tudo bem", "como voce esta", "como vc esta" -> "Tô bem, e você?";
+            default -> null;
+        };
+    }
     /** Responde no modelo local ou devolve a frase de espera; hold nulo significa seguir pela fila sem aviso. */
     public Decision decide(String user,UUID conversation,String message,boolean live,boolean interrupted) {
         return decide(user,conversation,message,live,interrupted,null);

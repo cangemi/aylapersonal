@@ -50,3 +50,15 @@ test('retry explícito usa o mesmo job e nunca reenvia POST /chat', async () => 
     api.mockReset()
   }
 })
+test('reenvio de transporte conserva a chave da mesma mensagem', async () => {
+  api.mockResolvedValueOnce({ id: 'stable', status: 'COMPLETED', result: { response: 'Oi' } })
+  try {
+    await sendQueuedChat({ message: 'Oi' }, { idempotencyKey: 'message-123' })
+    expect(api).toHaveBeenCalledWith('/chat', expect.objectContaining({
+      method: 'POST',
+      headers: { Prefer: 'respond-async', 'Idempotency-Key': 'message-123' },
+    }))
+  } finally {
+    api.mockReset()
+  }
+})

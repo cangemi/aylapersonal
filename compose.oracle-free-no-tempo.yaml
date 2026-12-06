@@ -1,0 +1,12 @@
+# Optional Oracle Free overlay. The Tempo volume is preserved; only the
+# service and OTLP export are disabled so CPU can be returned to Ollama.
+services:
+  tempo:
+    profiles: [tempo]
+  api:
+    environment:
+      MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED: 'false'
+  grafana:
+    # Compose merge directive removes the base dependency on the disabled
+    # Tempo service; Grafana remains usable for Prometheus/Loki dashboards.
+    depends_on: !reset []
