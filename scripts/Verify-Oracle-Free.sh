@@ -33,7 +33,7 @@ tempo="$(container_for tempo || true)"
 [[ -z "$tempo" ]] || error 'Tempo está ativo no perfil Oracle padrão'
 
 slice_quota="$(systemctl show ayla.slice -p CPUQuotaPerSecUSec --value)"
-[[ "$slice_quota" == 'infinity' || "$slice_quota" == '0' ]] || error "ayla.slice ainda limita CPU: $slice_quota"
+[[ -z "$slice_quota" || "$slice_quota" == 'infinity' || "$slice_quota" == '0' ]] || error "ayla.slice ainda limita CPU: $slice_quota"
 slice_memory="$(systemctl show ayla.slice -p MemoryMax --value)"
 [[ "$slice_memory" == '10737418240' ]] || error "ayla.slice MemoryMax=$slice_memory; esperado 10 GiB"
 
