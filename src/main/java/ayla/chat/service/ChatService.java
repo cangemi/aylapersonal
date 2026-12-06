@@ -122,9 +122,9 @@ public class ChatService {
             String fast=localTurnRouter.trivialReply(effectiveMessage);
             if(fast!=null)return quickReply(userId,selected,effectiveMessage,fast,false,false,null,false);
             if(!LocalTurnRouter.needsTools(effectiveMessage)) {
-                String compact=client.complete(userId,localTurnRouter.compactSystem(userId),
-                        localTurnRouter.simpleHistory(userId,selected.conversationId()),effectiveMessage,false);
-                if(compact!=null&&!compact.isBlank())
+                String compact=client.converse(userId,localTurnRouter.compactSystem(userId),
+                        localTurnRouter.simpleHistory(userId,selected.conversationId()),effectiveMessage);
+                if(compact!=null&&!compact.isBlank()&&!ChatToolIntent.internalReply(compact))
                     return quickReply(userId,selected,effectiveMessage,compact.strip(),false,false,null,false);
             }
         }

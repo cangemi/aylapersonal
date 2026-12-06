@@ -14,7 +14,8 @@ final class ChatToolIntent {
     private ChatToolIntent() {}
 
     static boolean internalReply(String reply) {
-        return INTERNAL_REPLY.matcher(Objects.toString(reply,"")).find();
+        String text=Objects.toString(reply,"").strip();
+        return text.startsWith("{") || text.startsWith("```json") || INTERNAL_REPLY.matcher(text).find();
     }
 
 }

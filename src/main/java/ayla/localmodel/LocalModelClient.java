@@ -812,7 +812,7 @@ public class LocalModelClient {
             request.put("think", false);
             request.put("keep_alive", keepAlive);
             request.put("messages", ContextBudget.apply(input,
-                    Math.min(ContextBudget.adaptiveChars(contextBudgetChars, "tools", selectedTools.size() > 1), toolContextSize * 4), "tools"));
+                    Math.min(ContextBudget.adaptiveChars(contextBudgetChars, "tools", selectedTools != null && selectedTools.size() > 1), toolContextSize * 4), "tools"));
             request.put("options", Map.of("temperature", 0.1, "num_predict", maxTokens, "num_ctx", toolContextSize));
             return request;
         }
@@ -889,10 +889,19 @@ public class LocalModelClient {
     }
     /** Returns the optional conversational decision for the preview. */
     public String complete(String user, String system, List<Map<String, String>> history, String prompt, boolean live) {
+        return complete(user, system, history, prompt, live, true);
+    }
+
+    /** Natural output never inherits the preview classifier's JSON contract. */
+    public String converse(String user, String system, List<Map<String, String>> history, String prompt) {
+        return complete(user, system, history, prompt, false, false);
+    }
+
+    private String complete(String user, String system, List<Map<String, String>> history, String prompt, boolean live, boolean structured) {
         if (!configured) return null;
         var body = request(system, history, prompt, live);
         body.put("stream", false);
-        body.put("format", "json");
+        if (structured) body.put("format", "json");
         try {
             var message = send(live ? voiceClient : client, body, user, "CHAT");
             return message.get("content") instanceof String content && !content.isBlank() ? content : null;
