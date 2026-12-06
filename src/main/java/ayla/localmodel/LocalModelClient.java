@@ -1,5 +1,6 @@
 package ayla.localmodel;
 
+import ayla.chat.service.AylaInstructions;
 import java.time.Duration;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -195,6 +196,7 @@ public class LocalModelClient {
     private final String visionModel;
     private final int contextSize;
     private final int toolContextSize;
+    private final int contextBudgetChars;
     private final String keepAlive;
     private final LocalTools tools;
     private final ToolCallTrace trace;
@@ -207,6 +209,7 @@ public class LocalModelClient {
                             @Value("${ayla.local-model.vision-model:lfm3-vl:2b}") String visionModel,
                             @Value("${ayla.local-model.context-size:32768}") int contextSize,
                             @Value("${ayla.local-model.tool-context-size:8192}") int toolContextSize,
+                            @Value("${ayla.local-model.context-budget-chars:16000}") int contextBudgetChars,
                             @Value("${ayla.local-model.connect-timeout-seconds:3}") int connectTimeoutSeconds,
                             @Value("${ayla.local-model.total-timeout-seconds:300}") int totalTimeoutSeconds,
                             @Value("${ayla.local-model.stream-inactivity-timeout-seconds:30}") int streamInactivityTimeoutSeconds,
@@ -220,6 +223,7 @@ public class LocalModelClient {
         this.visionModel = visionModel;
         this.contextSize = contextSize;
         this.toolContextSize = toolContextSize;
+        this.contextBudgetChars = Math.max(8_000, contextBudgetChars);
         this.keepAlive = keepAlive;
         this.tools = tools;
         this.trace = trace;
@@ -283,7 +287,7 @@ public class LocalModelClient {
 
         private Turn(String instructions, List<Map<String, String>> history, String message, String user, String session,
                      UUID id, boolean allowPreparedFinance) {
-            this.messages = messages(instructions, boundedHistory(history), message);
+            this.messages = messages(instructions, boundedHistory(history), message, "agent");
             this.voiceTurn = instructions.contains("RESPOSTA DE VOZ ATIVADA");
             this.financeDiscussion = FinanceIntent.relevant(message) && FinanceIntent.discussionOnly(message);
             this.separateRequest = FinanceIntent.hasSeparateRequest(message);
@@ -332,9 +336,12 @@ public class LocalModelClient {
             if (selectedTools == null || selectedTools.isEmpty()) plan(instructions, selectedTools != null);
             if (selectedTools.isEmpty()) return new Reply(plannedReply, 0);
             if ("assistant".equals(messages.getLast().get("role"))) messages.removeLast();
-            String rules = selectedTools.stream().map(tools::group).distinct().map(toolInstructions)
+            boolean compactContract = selectedTools.size() == 1;
+            String rules = selectedTools.stream().map(tools::group).distinct()
+                    .map(compactContract ? AylaInstructions::compactToolInstructions : toolInstructions)
                     .reduce("", (left, right) -> left + "\n" + right);
-            messages.set(0, Map.of("role", "system", "content", instructions + "\n" + EXECUTE + rules + financeHints));
+            messages.set(0, Map.of("role", "system", "content", instructions
+                    + "\n" + (compactContract ? AylaInstructions.COMPACT_EXECUTE : EXECUTE) + rules + financeHints));
             if (extractedBatch != null && callCount == 0 && selectedTools.contains(extractedBatch.tool())
                     && selectedTools.stream().allMatch(name -> List.of(extractedBatch.tool(), "finance_list", "finance_get").contains(name)))
                 return preparedFinanceBatch();
@@ -369,7 +376,12 @@ public class LocalModelClient {
                 Map<?, ?> response;
                 try {
                     var request = request(messages, selectedTools.size()==1 ? 360 : 650);
-                    request.put("tools", tools.definitions(selectedTools));
+                    var definitions = tools.definitions(selectedTools);
+                    request.put("tools", definitions);
+                    LoggerFactory.getLogger(getClass()).info(
+                            "local_context_tools requestId={} toolCount={} schemaApproxBytes={} inferenceRound={} user={}",
+                            org.slf4j.MDC.get("requestId"), selectedTools.size(), definitions.toString().getBytes(StandardCharsets.UTF_8).length,
+                            round + 1, user == null ? "anonymous" : "authenticated");
                     response = send(client, request, user, "CHAT");
                 } catch (MalformedToolCall malformed) {
                     if (!canRepairArguments()) throw malformed;
@@ -799,7 +811,8 @@ public class LocalModelClient {
             request.put("stream", false);
             request.put("think", false);
             request.put("keep_alive", keepAlive);
-            request.put("messages", input);
+            request.put("messages", ContextBudget.apply(input,
+                    Math.min(ContextBudget.adaptiveChars(contextBudgetChars, "tools", selectedTools.size() > 1), toolContextSize * 4), "tools"));
             request.put("options", Map.of("temperature", 0.1, "num_predict", maxTokens, "num_ctx", toolContextSize));
             return request;
         }
@@ -808,7 +821,8 @@ public class LocalModelClient {
     public String analyzeImages(String user, String prompt, List<String> images) {
         if (visionModel.isBlank()) throw new LocalModelException(422, "O modelo local de imagens está desativado.");
         var response = send(client, Map.of("model", visionModel, "stream", false, "think", false, "messages",
-                List.of(Map.of("role", "user", "content", prompt, "images", images)),
+                ContextBudget.apply(List.of(Map.of("role", "user", "content", prompt, "images", images)),
+                        Math.min(ContextBudget.adaptiveChars(contextBudgetChars, "vision", true), 24_000), "vision"),
                 "options", Map.of("temperature", 0.1, "num_ctx", 8192, "num_predict", 1200)), user, "VISION");
         String content = Objects.toString(response.get("content"), "").strip();
         if (content.isEmpty()) throw new LocalModelException(502, "Não consegui analisar a imagem enviada.");
@@ -924,7 +938,7 @@ public class LocalModelClient {
     private Map<String, Object> request(String system, List<Map<String, String>> history, String user, boolean live) {
         var body = new HashMap<String, Object>();
         body.put("model", model);
-        body.put("messages", messages(system, history, user));
+        body.put("messages", messages(system, history, user, live ? "voice" : "chat"));
         body.put("think", false);
         body.put("keep_alive", keepAlive);
         body.put("options", Map.of("temperature", live ? 0.55 : 0.7, "top_p", 0.9, "repeat_penalty", 1.08,
@@ -932,13 +946,13 @@ public class LocalModelClient {
         return body;
     }
 
-    private static List<Map<String, Object>> messages(String system, List<Map<String, String>> history, String user) {
+    private List<Map<String, Object>> messages(String system, List<Map<String, String>> history, String user, String purpose) {
         var messages = new ArrayList<Map<String, Object>>();
         messages.add(Map.of("role", "system", "content", system));
         if (history != null) for (var turn : history)
             if (turn.get("role") != null && turn.get("content") != null)
                 messages.add(Map.of("role", turn.get("role"), "content", turn.get("content")));
         messages.add(Map.of("role", "user", "content", user));
-        return messages;
+        return ContextBudget.apply(messages, ContextBudget.adaptiveChars(contextBudgetChars, purpose, false), purpose);
     }
 }

@@ -302,10 +302,14 @@ class WhatsappManager {
                 await this.repository.state(this.phase, true, { number: active.info?.wid?.user, name: active.info?.pushname });
                 this.log.log('[whatsapp] sessão persistida no PostgreSQL.');
             }));
-            active.on('remote_session_error', observe(async () => {
+            active.on('remote_session_error', observe(async error => {
                 await this.repository.state(this.phase, null, { number: active.info?.wid?.user, name: active.info?.pushname,
                     error: 'Não foi possível atualizar o backup da sessão no PostgreSQL.' });
-                this.log.error('[whatsapp] falha ao salvar sessão no PostgreSQL.');
+                // Never log the session archive or credentials; retain the
+                // database/client error needed to distinguish pool, schema,
+                // permission and encryption/file failures.
+                this.log.error('[whatsapp] falha ao salvar sessão no PostgreSQL. tipo=%s código=%s mensagem=%s',
+                    error?.name || 'Error', error?.code || 'n/a', String(error?.message || 'sem detalhes').slice(0, 240));
             }));
             active.on('auth_failure', observe(async () => {
                 this.phase = 'auth_failure'; this.qr = null;
