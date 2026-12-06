@@ -66,6 +66,38 @@ public class LocalTurnRouter {
             default -> null;
         };
     }
+    /** Lexical gate used before constructing the full tool-agent context. */
+    public static boolean needsTools(String message) {
+        if (message == null || message.isBlank()) return false;
+        String normalized = normalize(message);
+        return MUST_ROUTE.matcher(normalized).find() || FinanceIntent.relevant(message)
+                || PERSONAL_UPDATE.matcher(normalized).find() || AgentActionReceipts.requiresTool(message);
+    }
+    /** One recent exchange is enough for the compact conversational path. */
+    public List<Map<String,String>> simpleHistory(String user,UUID conversation) {
+        var all=history(user,conversation);
+        return all.size()<=2 ? all : all.subList(all.size()-2,all.size());
+    }
+    /** Compact system contract for a small-model conversational turn. */
+    public String compactSystem(String user) {
+        var prompt=new StringBuilder("""
+                Você é Ayla, uma assistente pessoal local. Responda em português brasileiro, com naturalidade,
+                carinho e personalidade, em até três frases quando o assunto for simples. Responda somente ao
+                pedido atual. Use o diálogo recente apenas para referências diretas. Não invente dados pessoais,
+                não diga que consultou ou alterou algo e não execute ações neste caminho.
+                """);
+        try {
+            String custom=settings==null?null:settings.instructions(user);
+            if(custom!=null&&!custom.isBlank())prompt.append("\nPreferências confirmadas:\n").append(custom,0,Math.min(custom.length(),600));
+        }catch(RuntimeException ignored){}
+        try {
+            if(profiles!=null) {
+                String profile=profiles.instructions(user);
+                prompt.append("\n").append(profile,0,Math.min(profile.length(),800));
+            }
+        }catch(RuntimeException ignored){}
+        return prompt.toString();
+    }
     /** Responde no modelo local ou devolve a frase de espera; hold nulo significa seguir pela fila sem aviso. */
     public Decision decide(String user,UUID conversation,String message,boolean live,boolean interrupted) {
         return decide(user,conversation,message,live,interrupted,null);
@@ -112,8 +144,7 @@ public class LocalTurnRouter {
     }
     private static boolean requiresTools(String message) {
         String normalized=normalize(message);
-        return MUST_ROUTE.matcher(normalized).find() || FinanceIntent.relevant(message) || PERSONAL_UPDATE.matcher(normalized).find()
-                || AgentActionReceipts.requiresTool(message);
+        return needsTools(message);
     }
     private boolean pendingAction(String user,UUID conversation) {
         var turns=history(user,conversation);

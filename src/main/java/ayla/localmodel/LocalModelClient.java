@@ -906,7 +906,7 @@ public class LocalModelClient {
         body.put("think", false);
         body.put("keep_alive", keepAlive);
         body.put("options", Map.of("temperature", live ? 0.55 : 0.7, "top_p", 0.9, "repeat_penalty", 1.08,
-                "num_predict", live ? 110 : 400, "num_ctx", contextSize));
+                "num_predict", live ? 110 : 220, "num_ctx", live ? Math.min(contextSize,8192) : Math.min(contextSize,4096)));
         return body;
     }
 

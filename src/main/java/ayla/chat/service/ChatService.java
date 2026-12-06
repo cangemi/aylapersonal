@@ -121,6 +121,12 @@ public class ChatService {
                 && request.documents().isEmpty() && localTurnRouter != null) {
             String fast=localTurnRouter.trivialReply(effectiveMessage);
             if(fast!=null)return quickReply(userId,selected,effectiveMessage,fast,false,false,null,false);
+            if(!LocalTurnRouter.needsTools(effectiveMessage)) {
+                String compact=client.complete(userId,localTurnRouter.compactSystem(userId),
+                        localTurnRouter.simpleHistory(userId,selected.conversationId()),effectiveMessage,false);
+                if(compact!=null&&!compact.isBlank())
+                    return quickReply(userId,selected,effectiveMessage,compact.strip(),false,false,null,false);
+            }
         }
         boolean casualEligible=!live&&!voiceRequested && media!=null && spontaneous!=null
                 && AudioReplyPolicy.allowsSpontaneous(request,voiceMessage)
