@@ -37,7 +37,7 @@ services:
       - ./docker/observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./docker/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ['127.0.0.1:3300:3000']
-    depends_on: [prometheus, loki, tempo]
+    depends_on: [prometheus, loki]
     deploy:
       resources:
         limits:

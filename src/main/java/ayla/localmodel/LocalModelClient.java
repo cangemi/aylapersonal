@@ -195,6 +195,7 @@ public class LocalModelClient {
     private final String visionModel;
     private final int contextSize;
     private final int toolContextSize;
+    private final String keepAlive;
     private final LocalTools tools;
     private final ToolCallTrace trace;
     private final ayla.monitoring.AiUsageService usage;
@@ -208,6 +209,7 @@ public class LocalModelClient {
                             @Value("${ayla.local-model.connect-timeout-seconds:3}") int connectTimeoutSeconds,
                             @Value("${ayla.local-model.total-timeout-seconds:300}") int totalTimeoutSeconds,
                             @Value("${ayla.local-model.stream-inactivity-timeout-seconds:30}") int streamInactivityTimeoutSeconds,
+                            @Value("${ayla.local-model.keep-alive:30m}") String keepAlive,
                             LocalTools tools, ToolCallTrace trace, ayla.monitoring.AiUsageService usage) {
         if (!localTag(model) || !localTag(toolModel) || !visionModel.isBlank() && !localTag(visionModel))
             throw new IllegalArgumentException("Configure tags locais do Ollama.");
@@ -216,6 +218,7 @@ public class LocalModelClient {
         this.visionModel = visionModel;
         this.contextSize = contextSize;
         this.toolContextSize = toolContextSize;
+        this.keepAlive = keepAlive;
         this.tools = tools;
         this.trace = trace;
         this.usage = usage;
@@ -774,7 +777,7 @@ public class LocalModelClient {
             request.put("model", toolModel);
             request.put("stream", false);
             request.put("think", false);
-            request.put("keep_alive", "10m");
+            request.put("keep_alive", keepAlive);
             request.put("messages", input);
             request.put("options", Map.of("temperature", 0.1, "num_predict", maxTokens, "num_ctx", toolContextSize));
             return request;
@@ -901,7 +904,7 @@ public class LocalModelClient {
         body.put("model", model);
         body.put("messages", messages(system, history, user));
         body.put("think", false);
-        body.put("keep_alive", "10m");
+        body.put("keep_alive", keepAlive);
         body.put("options", Map.of("temperature", live ? 0.55 : 0.7, "top_p", 0.9, "repeat_penalty", 1.08,
                 "num_predict", live ? 110 : 400, "num_ctx", contextSize));
         return body;

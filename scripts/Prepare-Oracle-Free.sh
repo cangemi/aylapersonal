@@ -19,6 +19,6 @@ install -m 0644 "$oracle_script_dir/../docker/oracle/ayla.slice" /etc/systemd/sy
 systemctl daemon-reload
 systemctl enable --now ayla.slice
 # Also update limits if the slice was already running.
-systemctl set-property --runtime ayla.slice CPUQuota=180% MemoryHigh=9G MemoryMax=10G MemorySwapMax=0
-echo 'Orçamento instalado: 1,8 CPU / 10 GiB para os containers da Ayla.'
+systemctl set-property --runtime ayla.slice CPUQuota=infinity MemoryHigh=9G MemoryMax=10G MemorySwapMax=0
+echo 'Orçamento instalado: sem quota global de CPU / 10 GiB de memória para os containers da Ayla.'
 echo 'Agora use compose.oracle-free.yaml como o último arquivo Compose.'

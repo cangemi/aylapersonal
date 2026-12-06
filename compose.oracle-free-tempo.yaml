@@ -1,0 +1,6 @@
+# Explicit opt-in only. Use this together with --profile tempo after Tempo
+# data integrity has been verified. The default Oracle overlay keeps it off.
+services:
+  api:
+    environment:
+      MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED: 'true'

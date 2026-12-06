@@ -178,6 +178,7 @@ jobs:
           cp compose.vps.yaml deployment/
           cp compose.observability.yaml deployment/
           cp compose.oracle-free.yaml deployment/
+          cp compose.oracle-free-tempo.yaml deployment/
 
           cp -a docker deployment/
           cp -a scripts deployment/
@@ -466,11 +467,15 @@ jobs:
           compose up \
             -d \
             --no-build \
+            --remove-orphans \
             --wait \
             --wait-timeout 300
 
           echo "Final container status:"
           compose ps
+
+          echo "Validating effective Oracle Free configuration..."
+          bash scripts/Verify-Oracle-Free.sh
 
           echo "Deployment completed successfully for $SHA"
           REMOTE
